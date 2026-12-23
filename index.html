@@ -9,6 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="CTFX Terminal" />
   <title>CTFX — Institutional Trading Terminal</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <style>
     :root {
@@ -3226,9 +3227,7 @@
         { id: 'b2', name: 'XM', ibCode: '', link: 'https://www.xm.com/' },
         { id: 'b3', name: 'EXNESS', ibCode: '', link: 'https://www.exness.com/' }
       ],
-      users: [
-        { id: 'u-admin', username: 'admin', name: 'CTFX Admin', email: 'admin@ctfx.local', pass: 'admin123', role: 'ADMIN', banned: false, phone: '', city: '', brokerName: '', mt5Id: '', photo: '', vipSource: '', vipExpiry: null }
-      ],
+      users: [],
       signals: [
         { id: 's1', pair: 'XAUUSD', dir: 'BUY', entry: '2642.50', sl: '2635.00', tp1: '2650.00', tp2: '2658.00', tp3: '2668.00', note: 'London liquidity sweep + 15M bullish Order Block confirmation.', img: '', execType: 'CURRENT', status: 'ACTIVE', time: 'Today' },
         { id: 's2', pair: 'EURUSD', dir: 'SELL', entry: '1.0680', sl: '1.0710', tp1: '1.0650', tp2: '1.0620', tp3: '1.0580', note: 'DXY strength rejection at daily resistance zone.', img: '', execType: 'CONFIRM', status: 'TP1 HIT', time: 'Today' }
@@ -3285,6 +3284,7 @@
     if (!state.notifPrefs) state.notifPrefs = { enabled: true, vibrate: true };
     if (!state.supportContact) state.supportContact = structuredClone(DEFAULT_STATE.supportContact);
           if (!state._supportEmailResetV1) { if (state.supportContact.email === 'iamakforex@gmail.com') state.supportContact.email = ''; state._supportEmailResetV1 = true; }
+          if (!state._supaAuthCleanupV1) { state.users = (state.users || []).filter(x => x.id !== 'u-admin' && x.email !== 'admin@ctfx.local'); if (state.sessionUserId === 'u-admin') state.sessionUserId = null; state._supaAuthCleanupV1 = true; }
     if (!Array.isArray(state.dailyAnalysis)) state.dailyAnalysis = structuredClone(DEFAULT_STATE.dailyAnalysis);
     if (!state.appLaunch) state.appLaunch = structuredClone(DEFAULT_STATE.appLaunch);
     if (!state.appLaunchHiddenV1) { state.appLaunch.enabled = false; state.appLaunchHiddenV1 = true; }
@@ -3715,6 +3715,80 @@
     }
 
     // ==================== AUTH ====================
+    // ==================== SUPABASE AUTH & REAL EMAIL OTP ====================
+    const SUPA_URL = 'https://ycvbmcfulttylcshojme.supabase.co';
+    const SUPA_KEY = 'sb_publishable_Wkjjw7MByWGTGM_De9cNOQ_4IuC2rw5';
+    const sb = (window.supabase && typeof window.supabase.createClient === 'function')
+      ? window.supabase.createClient(SUPA_URL, SUPA_KEY)
+      : null;
+
+    function _mapSupaRole(r) {
+      const v = String(r || 'user').toLowerCase();
+      if (v === 'admin') return 'ADMIN';
+      if (v === 'moderator' || v === 'mod') return 'MOD';
+      if (v === 'vip') return 'VIP';
+      return 'FREE';
+    }
+
+    async function _syncProfileFromSupabase(authUser) {
+      if (!sb || !authUser) return null;
+      let prof = null;
+      try {
+        const { data } = await sb.from('profiles').select('*').eq('id', authUser.id).maybeSingle();
+        prof = data || null;
+      } catch (e) {}
+      const email = (prof?.email || authUser.email || '').toLowerCase();
+      const meta = authUser.user_metadata || {};
+      const mapped = {
+        id: authUser.id,
+        username: (prof?.username || meta.username || (email.split('@')[0] || 'user')).toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+        name: prof?.full_name || meta.full_name || email.split('@')[0] || 'Trader',
+        email,
+        pass: '',
+        role: _mapSupaRole(prof?.role),
+        banned: !!prof?.banned,
+        phone: prof?.phone || meta.phone || '',
+        city: prof?.city || '',
+        brokerName: prof?.broker_name || '',
+        mt5Id: prof?.mt5_id || '',
+        photo: prof?.photo || '',
+        vipSource: prof?.vip_source || '',
+        vipExpiry: prof?.vip_expiry ? new Date(prof.vip_expiry).getTime() : null
+      };
+      const idx = (state.users || []).findIndex(x => x.id === mapped.id || (x.email && x.email.toLowerCase() === email));
+      if (idx >= 0) {
+        const prev = state.users[idx];
+        state.users[idx] = { ...prev, ...mapped, termsAgreedFirst: prev.termsAgreedFirst, welcomeSeen: prev.welcomeSeen };
+      } else {
+        state.users.push(mapped);
+      }
+      state.sessionUserId = mapped.id;
+      saveState();
+      return state.users.find(x => x.id === mapped.id);
+    }
+
+    let _signupOtpEmail = '';
+    async function verifySignupOTP(e) {
+      e.preventDefault();
+      if (!sb || !_signupOtpEmail) return toast('Signup session missing. Try again.', 'error');
+      const token = (document.getElementById('su-otp-input')?.value || '').trim();
+      if (token.length < 6) return toast('Enter the 6-digit OTP from your email.', 'error');
+      const { data, error } = await sb.auth.verifyOtp({ email: _signupOtpEmail, token, type: 'signup' });
+      if (error) return toast(error.message || 'Invalid or expired OTP.', 'error');
+      const u = await _syncProfileFromSupabase(data.user);
+      if (!u) return toast('Verified! Please log in.', 'success');
+      closeModal('signup-otp-modal');
+      _signupOtpEmail = '';
+      enterApp();
+      toast('Email verified! Welcome to CTFX Terminal!', 'success');
+    }
+    async function resendSignupOTP() {
+      if (!sb || !_signupOtpEmail) return;
+      const { error } = await sb.auth.resend({ type: 'signup', email: _signupOtpEmail });
+      if (error) return toast(error.message || 'Could not resend OTP.', 'error');
+      toast('New OTP sent to your email!', 'success');
+    }
+
     let _fpSession = null;
     function resetForgotModal() {
       _fpSession = null;
@@ -3735,65 +3809,61 @@
       document.getElementById('fp-step-2')?.classList.remove('hidden');
       document.getElementById('fp-step-3')?.classList.add('hidden');
       const box = document.getElementById('fp-demo-otp-box');
-      const codeEl = document.getElementById('fp-demo-otp-code');
+      if (box) box.classList.add('hidden');
       const tgt = document.getElementById('fp-otp-target');
-      if (codeEl && _fpSession) codeEl.textContent = _fpSession.otp;
-      if (box) box.classList.remove('hidden');
       if (tgt && _fpSession) tgt.textContent = `Sent to ${_fpSession.maskedEmail}`;
       const sub = document.getElementById('fp-subtitle');
-      if (sub) sub.textContent = 'OTP valid for 5 minutes.';
+      if (sub) sub.textContent = 'Check your email inbox (or spam) for the 6-digit OTP.';
     }
     function _maskEmail(em) {
       if (!em || !em.includes('@')) return 'your registered email';
       const [u, d] = em.split('@');
       return (u.slice(0, 2) + '***@' + d);
     }
-    function sendPasswordOTP(e) {
+    async function sendPasswordOTP(e) {
       e.preventDefault();
-      const id = (document.getElementById('fp-id')?.value || '').trim().toLowerCase();
-      const user = state.users.find(u => u.email.toLowerCase() === id || u.username.toLowerCase() === id);
-      if (!user) return toast('Account not found!', 'error');
-      const otp = _generateOTP();
-      _fpSession = { userId: user.id, username: user.username, email: user.email, maskedEmail: _maskEmail(user.email), otp, expiresAt: Date.now() + 5 * 60 * 1000, verified: false };
+      if (!sb) return toast('Auth service loading, try again.', 'error');
+      const email = (document.getElementById('fp-id')?.value || '').trim().toLowerCase();
+      if (!email.includes('@')) return toast('Please enter your registered email address.', 'error');
+      const { error } = await sb.auth.resetPasswordForEmail(email);
+      if (error) return toast(error.message || 'Could not send OTP email.', 'error');
+      _fpSession = { email, maskedEmail: _maskEmail(email), verified: false };
       _showOTPStep();
-      toast(`OTP sent! (Demo OTP: ${otp})`, 'success');
+      toast('OTP sent to your email!', 'success');
     }
-    function resendPasswordOTP() {
-      if (!_fpSession) return resetForgotModal();
-      _fpSession.otp = _generateOTP();
-      _fpSession.expiresAt = Date.now() + 5 * 60 * 1000;
-      _fpSession.verified = false;
-      _showOTPStep();
-      toast(`New OTP sent! (Demo OTP: ${_fpSession.otp})`, 'success');
+    async function resendPasswordOTP() {
+      if (!sb || !_fpSession?.email) return resetForgotModal();
+      const { error } = await sb.auth.resetPasswordForEmail(_fpSession.email);
+      if (error) return toast(error.message || 'Could not resend OTP.', 'error');
+      toast('New OTP sent to your email!', 'success');
     }
-    function verifyPasswordOTP(e) {
+    async function verifyPasswordOTP(e) {
       e.preventDefault();
-      if (!_fpSession) return resetForgotModal();
-      if (Date.now() > _fpSession.expiresAt) return toast('OTP expired. Tap Resend OTP.', 'error');
-      const entered = (document.getElementById('fp-otp-input')?.value || '').trim();
-      if (entered !== _fpSession.otp) return toast('Invalid OTP! Please check and try again.', 'error');
+      if (!sb || !_fpSession?.email) return resetForgotModal();
+      const token = (document.getElementById('fp-otp-input')?.value || '').trim();
+      if (token.length < 6) return toast('Enter the 6-digit OTP from your email.', 'error');
+      const { error } = await sb.auth.verifyOtp({ email: _fpSession.email, token, type: 'recovery' });
+      if (error) return toast(error.message || 'Invalid or expired OTP.', 'error');
       _fpSession.verified = true;
       document.getElementById('fp-step-2')?.classList.add('hidden');
       document.getElementById('fp-step-3')?.classList.remove('hidden');
       const sub = document.getElementById('fp-subtitle');
-      if (sub) sub.textContent = 'Set a strong new password for your account.';
-      toast('OTP verified!', 'success');
+      if (sub) sub.textContent = 'Set a strong new password (min 8 chars).';
+      toast('Email OTP verified!', 'success');
     }
-    function completeAutoPasswordReset(e) {
+    async function completeAutoPasswordReset(e) {
       e.preventDefault();
-      if (!_fpSession || !_fpSession.verified) return toast('Please verify OTP first.', 'error');
+      if (!sb || !_fpSession || !_fpSession.verified) return toast('Please verify OTP first.', 'error');
       const p1 = (document.getElementById('fp-newpass')?.value || '').trim();
       const p2 = (document.getElementById('fp-confirmpass')?.value || '').trim();
       if (p1.length < 8) return toast('Password must be at least 8 characters.', 'error');
       if (p1 !== p2) return toast('Passwords do not match!', 'error');
-      const user = state.users.find(u => u.id === _fpSession.userId);
-      if (!user) return toast('Account not found!', 'error');
-      user.pass = p1;
-      saveState();
-      pushNotification('SYSTEM', 'Password Reset Successful', `Password updated for @${user.username}.`, false, false, 'ALL', 'profile');
+      const { error } = await sb.auth.updateUser({ password: p1 });
+      if (error) return toast(error.message || 'Failed to update password.', 'error');
+      pushNotification('SYSTEM', 'Password Reset Successful', `Password updated for ${_fpSession.maskedEmail}.`, false, false, 'ALL', 'profile');
       resetForgotModal();
       closeModal('forgot-modal');
-      toast('Password updated! You can now log in.', 'success');
+      toast('Password updated securely! You are ready to trade.', 'success');
     }
     function submitForgotRequest(e) { return sendPasswordOTP(e); }
     function switchAuthTab(tab) {
@@ -3802,17 +3872,22 @@
       document.getElementById('tab-login').className = tab === 'login' ? 'py-1.5 rounded-lg text-xs font-bold bg-white text-zinc-950 btn-press' : 'py-1.5 rounded-lg text-xs font-bold text-zinc-400 btn-press';
       document.getElementById('tab-signup').className = tab === 'signup' ? 'py-1.5 rounded-lg text-xs font-bold bg-white text-zinc-950 btn-press' : 'py-1.5 rounded-lg text-xs font-bold text-zinc-400 btn-press';
     }
-    function handleLogin(e) {
+    async function handleLogin(e) {
       e.preventDefault();
-      const id = document.getElementById('login-email').value.trim().toLowerCase();
+      if (!sb) return toast('Auth service loading, try again.', 'error');
+      const email = document.getElementById('login-email').value.trim().toLowerCase();
       const pass = document.getElementById('login-pass').value;
-      const u = state.users.find(x => (x.email.toLowerCase() === id || x.username.toLowerCase() === id) && x.pass === pass);
-      if (!u) return toast('Invalid credentials!', 'error');
-      if (u.banned) return toast('Account is suspended by Admin.', 'error');
-      state.sessionUserId = u.id; saveState(); enterApp();
+      if (!email.includes('@')) return toast('Please log in with your registered email.', 'error');
+      const { data, error } = await sb.auth.signInWithPassword({ email, password: pass });
+      if (error) return toast(error.message || 'Invalid email or password!', 'error');
+      const u = await _syncProfileFromSupabase(data.user);
+      if (!u) return toast('Profile sync failed. Try again.', 'error');
+      if (u.banned) { await sb.auth.signOut(); state.sessionUserId = null; saveState(); return toast('Account is suspended by Admin.', 'error'); }
+      enterApp();
     }
-    function handleSignup(e) {
+    async function handleSignup(e) {
       e.preventDefault();
+      if (!sb) return toast('Auth service loading, try again.', 'error');
       if (!document.getElementById('su-terms').checked) return toast('Please accept Terms & Disclaimer first.', 'error');
       const name = document.getElementById('su-name').value.trim();
       const username = document.getElementById('su-username').value.trim().toLowerCase().replace(/[^a-z0-9_]/g,'_');
@@ -3820,12 +3895,30 @@
       const phone = document.getElementById('su-phone').value.trim();
       const pass = document.getElementById('su-pass').value;
       if (pass.length < 8) return toast('Password must be at least 8 characters.', 'error');
-      if (state.users.some(x => x.email === email || x.username === username)) return toast('Email or Username already exists!', 'error');
-      const u = { id: 'u-' + Date.now(), username, name, email, pass, role: 'FREE', banned: false, phone, city: '', brokerName: '', mt5Id: '', photo: '', vipSource: '', vipExpiry: null };
-      state.users.push(u); state.sessionUserId = u.id; state.termsAccepted = true; saveState(); enterApp();
-      toast('Welcome to CTFX Terminal!', 'success');
+      const { data, error } = await sb.auth.signUp({
+        email,
+        password: pass,
+        options: { data: { full_name: name, username, phone } }
+      });
+      if (error) return toast(error.message || 'Signup failed!', 'error');
+      if (data?.session && data?.user) {
+        await _syncProfileFromSupabase(data.user);
+        state.termsAccepted = true;
+        saveState();
+        enterApp();
+        toast('Welcome to CTFX Terminal!', 'success');
+      } else {
+        _signupOtpEmail = email;
+        const lbl = document.getElementById('su-otp-email-lbl');
+        if (lbl) lbl.textContent = _maskEmail(email);
+        const inp = document.getElementById('su-otp-input');
+        if (inp) inp.value = '';
+        openModal('signup-otp-modal');
+        toast('OTP sent to your email! Verify to activate account.', 'success');
+      }
     }
-    function logout() {
+    async function logout() {
+      try { if (sb) await sb.auth.signOut(); } catch (e) {}
       state.sessionUserId = null; saveState();
       document.getElementById('app-shell').classList.add('hidden');
       document.getElementById('mobile-bottom-nav').classList.add('hidden');
@@ -6511,11 +6604,20 @@
     }
 
     // ==================== INIT ====================
-    window.addEventListener('DOMContentLoaded', () => {
+    window.addEventListener('DOMContentLoaded', async () => {
       applyTheme(state.theme || 'dark');
       checkVIPExpiries();
       renderNotifications();
       runSplashSequence();
+      if (sb) {
+        try {
+          const { data } = await sb.auth.getSession();
+          if (data?.session?.user) {
+            const u = await _syncProfileFromSupabase(data.session.user);
+            if (u && !u.banned) { enterApp(); return; }
+          }
+        } catch (e) {}
+      }
       if (state.sessionUserId && currentUser()) enterApp();
     });
 
@@ -6536,6 +6638,24 @@
         <button type="button" onclick="closeModal('vip-reminder-modal')" class="flex-1 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-zinc-300 btn-press">Maybe Later</button>
         <button type="button" onclick="closeModal('vip-reminder-modal'); navTo('vip')" class="flex-1 py-2 rounded-xl bg-white hover:bg-zinc-200 text-xs font-bold text-zinc-950 btn-press">View VIP Plans</button>
       </div>
+    </div>
+  </div>
+
+  <!-- SIGNUP EMAIL OTP VERIFICATION MODAL -->
+  <div id="signup-otp-modal" class="fixed inset-0 z-[1070] hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="modal-surface w-full max-w-sm rounded-2xl bg-zinc-900 border border-white/15 p-5 shadow-2xl space-y-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-extrabold text-white">Verify Email OTP</h3>
+          <p class="text-[11px] text-zinc-400">Enter the 6-digit code sent to <strong id="su-otp-email-lbl">your email</strong>.</p>
+        </div>
+        <button type="button" onclick="closeModal('signup-otp-modal')" class="p-1.5 rounded-lg text-zinc-400 hover:bg-white/5 btn-press">✕</button>
+      </div>
+      <form onsubmit="verifySignupOTP(event)" class="space-y-3">
+        <input id="su-otp-input" required maxlength="6" inputmode="numeric" placeholder="------" class="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-white/15 text-sm font-black tracking-[0.35em] text-center text-white outline-none focus:border-zinc-400" />
+        <button type="submit" class="w-full py-2.5 rounded-xl sem-accent-btn text-xs font-bold btn-press">Verify &amp; Enter Terminal</button>
+        <button type="button" onclick="resendSignupOTP()" class="w-full py-1.5 text-[11px] font-bold text-zinc-300 hover:underline">Resend OTP Email</button>
+      </form>
     </div>
   </div>
 
