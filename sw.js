@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ctfx-pwa-v1';
+const CACHE_NAME = 'ctfx-pwa-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -26,10 +26,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Always bypass external live feeds (TradingView, fonts, CDN scripts)
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for HTML navigation so pushed app updates show immediately
   if (req.mode === 'navigate' || url.pathname.endsWith('.html')) {
     event.respondWith(
       fetch(req)
@@ -43,7 +41,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for static same-origin assets (icons, manifest)
   event.respondWith(
     caches.match(req).then((cached) =>
       cached ||
@@ -53,5 +50,38 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
     )
+  );
+});
+
+// Show push notifications when received by the Service Worker
+self.addEventListener('push', (event) => {
+  let data = { title: 'CTFX Alert', body: 'Open CTFX Terminal for the latest update.', url: './index.html' };
+  try {
+    if (event.data) data = { ...data, ...event.data.json() };
+  } catch (e) {
+    try { data.body = event.data.text(); } catch (err) {}
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: './icon-192.png',
+      badge: './icon-192.png',
+      vibrate: [220, 100, 220],
+      data: { url: data.url || './index.html' }
+    })
+  );
+});
+
+// Focus or open the CTFX app when user taps a notification
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || './index.html';
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const client of list) {
+        if ('focus' in client) return client.focus();
+      }
+      if (clients.openWindow) return clients.openWindow(targetUrl);
+    })
   );
 });
