@@ -3619,7 +3619,9 @@
     }
 
     async function _loadChat() {
-      const { data, error } = await sb.from('chat_messages').select('*').order('ts', { ascending: false }).limit(100);
+      const oldest = Date.now() - 7 * 86400000;
+      if (currentUser()?.role === 'admin') sb.from('chat_messages').delete().lt('ts', oldest).then(() => {});
+      const { data, error } = await sb.from('chat_messages').select('*').gte('ts', oldest).order('ts', { ascending: false }).limit(100);
       if (error) return toast('Chat load failed: ' + error.message, 'error');
       const fresh = _chatLoaded ? data.filter(r => !_chatKnown.has(r.id) && r.user_id !== currentUser()?.id) : [];
       _chatLoaded = true;
@@ -5566,9 +5568,10 @@
       if (m.img) media += `<img src="${esc(m.img)}" alt="Lesson" class="w-full max-h-52 object-cover rounded-xl" />`;
       if (m.videoUrl) {
         const yt = m.videoUrl.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
-        media += yt ? `<div class="aspect-video w-full rounded-xl overflow-hidden"><iframe src="https://www.youtube.com/embed/${esc(yt[1])}" class="w-full h-full border-0" allowfullscreen></iframe></div>` : `<video src="${esc(m.videoUrl)}" controls class="w-full rounded-xl"></video>`;
+        media += yt ? `<div class="aspect-video w-full rounded-xl overflow-hidden"><iframe src="https://www.youtube.com/embed/${esc(yt[1])}" class="w-full h-full border-0" allowfullscreen></iframe></div>` : '<div id="lm-file" class="w-full aspect-video rounded-xl overflow-hidden flex items-center justify-center"></div>';
       }
       document.getElementById('lm-body').innerHTML = media + (m.content||[]).map(p => `<p class="p-2.5 rounded-xl bg-zinc-950 border border-white/5">${esc(p)}</p>`).join('');
+      if (document.getElementById('lm-file')) showCourseFile(document.getElementById('lm-file'), m.videoUrl);
       const isDone = (state.completedCourses || []).includes(id);
       document.getElementById('lm-done-btn').textContent = isDone ? 'Completed (Click to Unmark)' : 'Mark Module as Completed';
       openModal('lesson-modal');
@@ -6502,6 +6505,76 @@
       const f = inp.files?.[0];
       if (lbl) lbl.textContent = f ? `PDF: ${f.name.slice(0,16)}` : 'Upload PDF File';
     }
+    // ---- Course files: saved on this phone, shown only inside the app ----
+    const _driveId = url => (String(url).match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?[^#]*id=)([\w-]+)/) || [])[1];
+    function _fileDB(mode, fn) {
+      return new Promise((res, rej) => {
+        const o = indexedDB.open('ctfx_files', 1);
+        o.onupgradeneeded = () => o.result.createObjectStore('f');
+        o.onerror = () => rej(o.error);
+        o.onsuccess = () => {
+          const tx = o.result.transaction('f', mode), r = fn(tx.objectStore('f'));
+          tx.oncomplete = () => res(r.result);
+          tx.onerror = tx.onabort = () => rej(tx.error);
+        };
+      });
+    }
+    async function _showBlob(box, blob) {
+      if (blob.type.startsWith('video') || blob.type.startsWith('audio')) {
+        box.innerHTML = '<video controls controlslist="nodownload" class="w-full max-h-full rounded-xl"></video>';
+        box.firstChild.src = URL.createObjectURL(blob);
+        return;
+      }
+      if (blob.type.startsWith('image')) {
+        box.innerHTML = '<img class="w-full rounded-xl">';
+        box.firstChild.src = URL.createObjectURL(blob);
+        return;
+      }
+      if (!window.pdfjsLib) await new Promise((res, rej) => {
+        const sc = document.createElement('script');
+        sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+        sc.onload = res; sc.onerror = rej; document.head.appendChild(sc);
+      });
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      const pdf = await pdfjsLib.getDocument({ data: await blob.arrayBuffer(), isEvalSupported: false }).promise;
+      box.innerHTML = '<div class="w-full h-full overflow-y-auto space-y-2" style="max-height:70vh"></div>';
+      const wrap = box.firstChild;
+      for (let n = 1; n <= pdf.numPages && wrap.isConnected; n++) {
+        const page = await pdf.getPage(n), vp = page.getViewport({ scale: 1.5 });
+        const c = document.createElement('canvas');
+        c.width = vp.width; c.height = vp.height; c.style.width = '100%';
+        wrap.appendChild(c);
+        await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      }
+    }
+    async function showCourseFile(box, url) {
+      const drive = _driveId(url);
+      if (drive) {
+        box.innerHTML = `<iframe src="https://drive.google.com/file/d/${drive}/preview" class="w-full h-full border-0 bg-white" style="min-height:240px" allow="autoplay; fullscreen"></iframe>`;
+        return;
+      }
+      const key = (currentUser()?.id || '') + '|' + url;
+      try {
+        const saved = await _fileDB('readonly', st => st.get(key));
+        if (saved) return await _showBlob(box, saved);
+      } catch (e) {}
+      box.innerHTML = '<div class="p-4 text-center"><button type="button" class="px-4 py-2 rounded-xl bg-zinc-200 text-zinc-950 text-xs font-bold">⬇ Download in App</button></div>';
+      const b = box.querySelector('button');
+      b.onclick = async () => {
+        b.disabled = true; b.textContent = 'Downloading…';
+        try {
+          const r = await fetch(url);
+          if (!r.ok) throw new Error('File not found');
+          const blob = await r.blob();
+          await _fileDB('readwrite', st => st.put(blob, key));
+          await _showBlob(box, blob);
+        } catch (e) {
+          b.disabled = false; b.textContent = '⬇ Download in App';
+          toast('Download nahi hua. Internet, storage ya file link check karein.', 'error');
+        }
+      };
+    }
+
     function renderBooks() {
       const box = document.getElementById('books-grid');
       const pill = document.getElementById('books-count-pill');
@@ -6529,11 +6602,10 @@
       document.getElementById('bm-title').textContent = b.title;
       const body = document.getElementById('bm-body');
       const dl = document.getElementById('bm-download');
+      dl.classList.add('hidden');
       if (b.pdfUrl) {
-        dl.href = b.pdfUrl;
-        dl.setAttribute('download', b.title.replace(/[^a-z0-9]+/gi, '_') + '.pdf');
-        dl.classList.remove('hidden');
-        body.innerHTML = `<iframe src="${esc(b.pdfUrl)}" class="w-full h-full border-0 bg-white" title="${esc(b.title)}"></iframe>`;
+        body.innerHTML = '';
+        showCourseFile(body, b.pdfUrl);
       } else {
         dl.classList.add('hidden');
         body.innerHTML = `<div class="p-6 text-center max-w-sm space-y-2">
