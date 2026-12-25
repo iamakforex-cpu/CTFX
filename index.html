@@ -1370,6 +1370,8 @@
       </div>
 
       <div class="p-5 overflow-y-auto space-y-4 text-xs text-zinc-300 leading-relaxed">
+<div class="my-2 p-3 rounded-xl border border-white/15 text-[11px] text-zinc-300"><b>CTFX Rules</b><ul class="list-disc pl-4 space-y-1"><li>Ye app sirf education ke liye hai. Signals aur analysis investment advice nahi hain. Trading mein nuksan ho sakta hai, zimmedari aapki hai.</li><li>Payment non-refundable hai.</li><li>Account share karna, signals ya course aage baantna ya record karna mana hai. Rule todne par VIP hataya ya account ban kiya ja sakta hai.</li><li>Ek account ek mobile aur ek desktop par chalta hai.</li><li>Chat messages aur signal/analysis photos 7 din baad hat jate hain. Support photos ticket solve hote hi hatti hain.</li><li>Broker VIP 30 din ka hai: kam se kam $200 balance aur mahine mein kam se kam 2 lot zaruri hain.</li><li>Aap apna account delete kar sakte hain. Rules todne ya lambe samay inactive rehne par Admin bhi delete kar sakta hai.</li></ul></div>
+
         <div class="p-3 rounded-xl bg-white/5 border border-white/15 text-zinc-200 text-[11px]">
           <b>Important Notice:</b> This legal document is a general informational template for CTFX Terminal. Before accepting public payments or launching commercially, have a qualified legal professional review and customize it for your specific jurisdiction and entity.
         </div>
@@ -7320,5 +7322,11 @@
       });
     }
   </script>
+<a id="apk-btn" href="ctfx.apk" download class="hidden fixed bottom-24 right-3 z-[105] px-3 py-2 rounded-xl bg-zinc-200 text-zinc-950 text-[11px] font-bold shadow-2xl">⬇ Android App</a>
+<script>
+  if (/Android/i.test(navigator.userAgent) && !/CTFXApp/.test(navigator.userAgent)) {
+    fetch('ctfx.apk', { method: 'HEAD' }).then(r => { if (r.ok) document.getElementById('apk-btn').classList.remove('hidden'); }).catch(() => {});
+  }
+</script>
 </body>
 </html>
