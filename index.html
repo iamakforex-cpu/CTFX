@@ -1370,7 +1370,7 @@
       </div>
 
       <div class="p-5 overflow-y-auto space-y-4 text-xs text-zinc-300 leading-relaxed">
-<div class="my-2 p-3 rounded-xl border border-white/15 text-[11px] text-zinc-300"><b>CTFX Rules</b><ul class="list-disc pl-4 space-y-1"><li>Ye app sirf education ke liye hai. Signals aur analysis investment advice nahi hain. Trading mein nuksan ho sakta hai, zimmedari aapki hai.</li><li>Payment non-refundable hai.</li><li>Account share karna, signals ya course aage baantna ya record karna mana hai. Rule todne par VIP hataya ya account ban kiya ja sakta hai.</li><li>Ek account ek mobile aur ek desktop par chalta hai.</li><li>Chat messages aur signal/analysis photos 7 din baad hat jate hain. Support photos ticket solve hote hi hatti hain.</li><li>Broker VIP 30 din ka hai: kam se kam $200 balance aur mahine mein kam se kam 2 lot zaruri hain.</li><li>Aap apna account delete kar sakte hain. Rules todne ya lambe samay inactive rehne par Admin bhi delete kar sakta hai.</li></ul></div>
+<div class="my-2 p-3 rounded-xl border border-white/15 text-[11px] text-zinc-300"><b>CTFX Rules</b><ul class="list-disc pl-4 space-y-1"><li>This app is for education only. Signals and analysis are not investment advice. Trading carries a risk of loss and you trade at your own responsibility.</li><li>Payments are non-refundable.</li><li>Sharing your account, or redistributing or recording signals or courses, is not allowed. Breaking a rule can remove your VIP or ban your account.</li><li>One account works on one mobile and one desktop.</li><li>Chat messages and signal/analysis photos are removed after 7 days. Support photos are removed when the ticket is solved.</li><li>Broker VIP lasts 30 days: a minimum $200 balance and at least 2 lots per month are required.</li><li>You can delete your account. The Admin may also delete accounts for rule violations or long inactivity.</li></ul></div>
 
         <div class="p-3 rounded-xl bg-white/5 border border-white/15 text-zinc-200 text-[11px]">
           <b>Important Notice:</b> This legal document is a general informational template for CTFX Terminal. Before accepting public payments or launching commercially, have a qualified legal professional review and customize it for your specific jurisdiction and entity.
@@ -3358,6 +3358,7 @@
       const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
       set('ann-badge', type); set('ann-title', title); set('ann-body', body);
       openModal('announce-modal');
+      if (window.CTFX) window.CTFX.notify(title, body);
       if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
         navigator.serviceWorker.ready.then(r => r.showNotification(title, { body, icon: './icon-192.png', vibrate: [600, 150, 600, 150, 900] })).catch(() => {});
       }
@@ -3377,14 +3378,14 @@
         }
         try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
         if (typeof syncAllViewsLive === 'function') syncAllViewsLive(prevNotifTopId);
-        if (_alertReady && currentUser()) {
-          const vip = hasVIPAccess();
-          const note = (state.notifications || []).find(n => !before.notifications.has(n.id));
-          if (note) {
-            if (vip ? note.audience !== 'FREE_ONLY' : note.audience !== 'VIP') _alertUser(note.type || 'ALERT', note.title, note.body);
-          } else {
-            const k = Object.keys(ALERT_LISTS).find(k => (state[k] || []).some(x => x && x.id && !before[k].has(x.id)));
-            if (k) _alertUser('ALERT', ALERT_LISTS[k], 'Open the app menu to see the update.');
+        const me = currentUser();
+        if (me) {
+          let seen = [];
+          try { seen = JSON.parse(localStorage.getItem('ctfx_seen_signals') || '[]'); } catch (e) {}
+          const fresh = (state.signals || []).filter(x => !seen.includes(x.id) && Date.now() - (x.ts || 0) < 15 * 60000);
+          try { localStorage.setItem('ctfx_seen_signals', JSON.stringify((state.signals || []).map(x => x.id).concat(seen).slice(0, 300))); } catch (e) {}
+          if (fresh.length && me.role !== 'admin' && fresh[0].by !== me.id && hasVIPAccess()) {
+            _alertUser('SIGNAL', `New ${fresh[0].pair} ${fresh[0].dir} Signal`, 'Open VIP Signals for Entry, SL and TP.');
           }
         }
         _alertReady = true;
@@ -3407,7 +3408,6 @@
       if (!window._ctfxPoll) {
         let last = '';
         window._ctfxPoll = setInterval(async () => {
-          if (currentUser()?.role === 'admin') return;
           const { data: h } = await sb.from('app_state').select('updated_at').eq('id', 'ctfx_main').maybeSingle();
           if (!h || h.updated_at === last) return;
           const { data: d } = await sb.from('app_state').select('data').eq('id', 'ctfx_main').maybeSingle();
@@ -3442,7 +3442,7 @@
       if (!sb || !u || currentUser()?.role !== 'admin') return;
       const { data, error } = await sb.from('profiles').update({
         role: u.role === 'VIP' ? 'vip' : u.role === 'MOD' ? 'moderator' : 'user',
-        banned: !!u.banned, chat_banned: !!u.chatBanned, is_mod: !!u.isMod,
+        banned: !!u.banned, chat_banned: !!u.chatBanned, is_mod: !!u.isMod, can_signal: !!u.canSignal,
         vip_source: u.vipSource || null, vip_expiry: u.vipExpiry ? new Date(u.vipExpiry).toISOString() : null,
         broker_name: u.brokerName || null, mt5_id: u.mt5Id || null
       }).eq('id', u.id).select('id');
@@ -3462,7 +3462,7 @@
         const email = (p.email || '').toLowerCase();
         const prev = state.users.find(x => x.id === p.id) || {};
         return { ...prev, id: p.id, email, username: (p.username || email.split('@')[0] || 'user').toLowerCase(), name: p.full_name || email.split('@')[0] || 'Trader',
-          role: _mapSupaRole(p.role), banned: !!p.banned, chatBanned: !!p.chat_banned, isMod: !!p.is_mod,
+          role: _mapSupaRole(p.role), banned: !!p.banned, chatBanned: !!p.chat_banned, isMod: !!p.is_mod, canSignal: !!p.can_signal,
           lastSeen: p.last_seen || null, brokerName: p.broker_name || '', mt5Id: p.mt5_id || '', vipSource: p.vip_source || '', vipExpiry: p.vip_expiry ? new Date(p.vip_expiry).getTime() : null };
       });
       saveState(); renderAdminUsers();
@@ -3489,8 +3489,8 @@
       let role = _mapSupaRole(p.role);
       const exp = p.vip_expiry ? new Date(p.vip_expiry).getTime() : null;
       if (role === 'VIP' && exp && exp < Date.now()) role = 'FREE';
-      if (role === u.role && !!p.is_mod === !!u.isMod && !!p.chat_banned === !!u.chatBanned) return;
-      Object.assign(u, { role, isMod: !!p.is_mod, chatBanned: !!p.chat_banned, vipExpiry: exp, vipSource: p.vip_source || '' });
+      if (role === u.role && !!p.is_mod === !!u.isMod && !!p.chat_banned === !!u.chatBanned && !!p.can_signal === !!u.canSignal) return;
+      Object.assign(u, { role, canSignal: !!p.can_signal, isMod: !!p.is_mod, canSignal: !!p.can_signal, chatBanned: !!p.chat_banned, vipExpiry: exp, vipSource: p.vip_source || '' });
       saveState(); enterApp(); toast('Your account was updated.', 'info');
     }
 
@@ -3498,16 +3498,16 @@
     function confirmDeleteAccount(id) {
       const me = currentUser(); if (!me || !sb) return;
       const self = !id || id === me.id;
-      if (self && me.role === 'admin') return toast('Admin account delete nahi ho sakta.', 'error');
+      if (self && me.role === 'admin') return toast('The admin account cannot be deleted.', 'error');
       const target = self ? me : state.users.find(x => x.id === id);
       if (!target || (!self && (me.role !== 'admin' || target.role === 'admin'))) return;
       showActionModal({
         title: self ? 'Delete your account?' : `Delete @${target.username}?`,
-        desc: 'Account, chat aur support tickets hamesha ke liye delete ho jayenge. Confirm karne ke liye DELETE likho.',
+        desc: 'Your account, chat and support tickets will be permanently deleted. Type DELETE to confirm.',
         fields: [{ id: 'word', label: 'Type DELETE', placeholder: 'DELETE' }],
         confirmText: 'Delete',
         onConfirm: async (vals) => {
-          if ((vals.word || '').trim() !== 'DELETE') return toast('DELETE likhna zaruri hai.', 'error');
+          if ((vals.word || '').trim() !== 'DELETE') return toast('Please type DELETE.', 'error');
           const { error } = await sb.rpc('delete_account', { target: target.id });
           if (error) return toast('Delete failed: ' + error.message, 'error');
           state.users = state.users.filter(x => x.id !== target.id);
@@ -3587,7 +3587,6 @@
           if (!list.some(t => t.id === activeTicketId)) activeTicketId = list[0]?.id || null;
           _tkReady = true;
           saveState(); renderSupport();
-          if (incoming && !first) { playNotifSound('ALERT'); toast('New support message', 'info'); }
         }
         _tkReady = true;
       } catch (e) {
@@ -3627,10 +3626,6 @@
       if (error) return toast('Chat load failed: ' + error.message, 'error');
       const fresh = _chatLoaded ? data.filter(r => !_chatKnown.has(r.id) && r.user_id !== currentUser()?.id) : [];
       _chatLoaded = true;
-      if (fresh.length && state.notifPrefs?.enabled !== false) {
-        if (state.notifPrefs?.sound !== false) playNotifSound('ALERT');
-        toast(fresh[0].name + ': ' + fresh[0].body, 'info');
-      }
       state.community = data.reverse().map(_chatFromRow);
       state.community.forEach(m => _chatKnown.add(m.id));
       renderCommunity();
@@ -3975,14 +3970,14 @@
       }
       return true;
     }
-    function hasVIPAccess() { const u = currentUser(); return !!(u && (u.role === 'admin' || u.role === 'VIP' || isFreeFriday() || isFreeAccessDay())); }
+    function hasVIPAccess() { const u = currentUser(); return !!(u && (u.role === 'admin' || u.role === 'VIP' || u.canSignal || isFreeFriday() || isFreeAccessDay())); }
     function checkVIPExpiries() {
       const now = Date.now(); let changed = false;
       state.users.forEach(u => {
         if (u.role === 'VIP' && u.vipExpiry && now > u.vipExpiry) {
           u.role = 'FREE'; u.vipSource = ''; u.vipExpiry = null; u.lastExpiredAt = now; changed = true;
           if (typeof pushNotification === 'function') {
-            if (currentUser()?.role === 'admin') toast(`VIP expired: @${u.username} ab FREE hai.`, 'info');
+            if (currentUser()?.role === 'admin') toast(`VIP expired: @${u.username} is now FREE.`, 'info');
           }
         }
       });
@@ -4066,6 +4061,7 @@
         banned: !!prof?.banned,
         chatBanned: !!prof?.chat_banned,
         isMod: !!prof?.is_mod,
+        canSignal: !!prof?.can_signal,
         phone: prof?.phone || meta.phone || '',
         city: prof?.city || '',
         brokerName: prof?.broker_name || '',
@@ -4183,7 +4179,7 @@
       resetForgotModal();
       closeModal('forgot-modal');
       await logout();
-      toast('Password updated! Naye password se login karo.', 'success');
+      toast('Password updated! Sign in with your new password.', 'success');
     }
     function submitForgotRequest(e) { return sendPasswordOTP(e); }
     function switchAuthTab(tab) {
@@ -4259,7 +4255,7 @@
         localStorage.removeItem('ctfx_claim');
         await sb.auth.signOut({ scope: 'local' });
         state.sessionUserId = null; saveState();
-        alert('Aapka account dusre ' + kind + ' device pe login hua hai, isliye yahan se logout kar diya gaya.');
+        alert('Your account was opened on another ' + kind + ' device, so it was logged out here.');
         location.reload();
       }
     }
@@ -4555,7 +4551,7 @@
     }
     function publishSignalInline(e) {
       e.preventDefault();
-      if (currentUser()?.role !== 'admin') { toast('Admin only.', 'error'); return; }
+      if (currentUser()?.role !== 'admin' && !currentUser()?.canSignal) { toast('Signal posting is locked for your account.', 'error'); return; }
       const g = id => (document.getElementById(id)?.value || '').trim();
       const pair = g('is-pair').toUpperCase();
       const dir = g('is-dir') || 'BUY';
@@ -4575,7 +4571,17 @@
         pips: Number.isFinite(pips) ? pips : 0,
         ts: now, month, time: fmtTime(now)
       });
-      state.community.push({ id: 'c-' + now, name: 'CTFX Auto-Bot', role: 'BOT', text: `NEW VIP SIGNAL (${initStatus}): ${pair} ${dir} — Open VIP Signals for Entry/SL/TP.`, ts: now });
+      if (currentUser().role !== 'admin') {
+        const sig = state.signals.find(x => x.id === 's-' + now);
+        sig.by = currentUser().id;
+        sb.rpc('mod_post_signal', { s: sig }).then(({ error }) => {
+          if (error) { state.signals = state.signals.filter(x => x.id !== sig.id); renderSignals(); toast('Signal failed: ' + error.message, 'error'); }
+          else toast('Trade signal published!', 'success');
+        });
+        e.target.reset(); clearSigImgPick(); toggleSigComposer(false); renderSignals();
+        return;
+      }
+      state.community.push({ id: 'c-' + now, name: 'CTFX Auto-Bot', role: 'BOT', text: `NEW VIP SIGNAL posted. Open VIP Signals.`, ts: now });
       saveState();
       e.target.reset();
       clearSigImgPick();
@@ -4584,7 +4590,7 @@
       renderSignals();
       renderCommunity();
       pushNotification('SIGNAL', `New ${pair} ${dir} Signal`, 'Open VIP Signals for Entry, SL and TP.', false, true, 'VIP');
-      pushNotification('VIP', `New ${pair} VIP Setup Posted`, 'Upgrade to VIP to unlock live Entry, SL & TP levels.', false, true, 'FREE_ONLY');
+
       toast('Trade signal published!', 'success');
     }
     function setSignalPips(id, val) {
@@ -4600,8 +4606,8 @@
     function renderSignals() {
       const u = currentUser(), isAdmin = u && u.role === 'admin', vip = hasVIPAccess();
       const postBtn = document.getElementById('sig-post-toggle-btn');
-      if (postBtn) postBtn.classList.toggle('hidden', !isAdmin);
-      if (!isAdmin) toggleSigComposer(false);
+      if (postBtn) postBtn.classList.toggle('hidden', !isAdmin && !u?.canSignal);
+      if (!isAdmin && !u?.canSignal) toggleSigComposer(false);
 
       const mSel = document.getElementById('sig-month-filter');
       const months = Array.from(new Set(state.signals.map(getSignalMonthKey))).sort().reverse();
@@ -4895,15 +4901,15 @@
           </div>
         </div>`).join('');
     }
-    const NO_REFUND = 'Payment NON-REFUNDABLE hai. Rules todne par (account share karna, signal ya course aage baantna) VIP hata diya jayega aur paise wapas nahi honge. Ye app sirf education ke liye hai.';
+    const NO_REFUND = 'Payment is NON-REFUNDABLE. Breaking rules (sharing your account, signals or courses) removes VIP with no refund. This app is for education only.';
     let _refundOk = false;
     function startVIPPayment(plan, method) {
       if (!_refundOk) {
-        showActionModal({ title: 'Payment se pehle padhein', desc: NO_REFUND, confirmText: 'Aage badhein', onConfirm: () => {
-          if (!document.getElementById('nr-ok')?.checked) return toast('Pehle box tick karein.', 'error');
+        showActionModal({ title: 'Read before paying', desc: NO_REFUND, confirmText: 'Continue', onConfirm: () => {
+          if (!document.getElementById('nr-ok')?.checked) return toast('Please tick the box first.', 'error');
           setTimeout(() => { _refundOk = true; startVIPPayment(plan, method); _refundOk = false; }, 50);
         } });
-        document.getElementById('am-fields').innerHTML = '<label class="flex items-center gap-2 text-[11px] text-zinc-300"><input id="nr-ok" type="checkbox"> Maine padh liya, main sehmat hoon</label>';
+        document.getElementById('am-fields').innerHTML = '<label class="flex items-center gap-2 text-[11px] text-zinc-300"><input id="nr-ok" type="checkbox"> I have read and I agree</label>';
         return;
       }
       const t = createSupportTicket(`VIP Payment • ${method}`, `I want to buy ${plan} via ${method}.`);
@@ -5050,6 +5056,13 @@
       saveState(); _saveProfile(target); renderCommunity(); renderAdminUsers();
       toast(target.chatBanned ? `@${target.username} banned from Members Chat.` : `@${target.username} unbanned from chat.`, 'info');
     }
+    function toggleSignalPerm(id) {
+      const u = state.users.find(x => x.id === id);
+      if (!u || currentUser()?.role !== 'admin') return;
+      u.canSignal = !u.canSignal;
+      if (u.canSignal) u.isMod = true;
+      saveState(); _saveProfile(u); renderAdminUsers();
+    }
     function toggleModerator(userId) {
       const me = currentUser(), target = state.users.find(x => x.id === userId);
       if (!target || !me || me.role !== 'admin' || target.role === 'admin') return;
@@ -5186,8 +5199,8 @@
     function _sendVIPMessage(u, source, days) {
       const till = new Date(u.vipExpiry).toLocaleDateString();
       const text = source === 'IB'
-        ? `Broker VIP active: ${days} din, ${till} tak. Shartein: MT5 account mein kam se kam $200 balance aur mahine mein kam se kam 2 lot trading. Shartein poori na hone par VIP renew nahi hoga aur account FREE ho jayega.`
-        : `Aapka ${days} din ka VIP active hai, ${till} tak. ${days} din ke baad account apne aap FREE ho jayega. Payment non-refundable hai.`;
+        ? `Broker VIP active for ${days} days, until ${till}. Conditions: at least $200 balance in MT5 and at least 2 lots per month. If not met, VIP is not renewed and the account becomes FREE.`
+        : `Your ${days}-day VIP is active until ${till}. After ${days} days your account becomes FREE automatically. Payment is non-refundable.`;
       let t = (state.supportTickets || []).find(x => x.userId === u.id && x.status !== 'CLOSED');
       if (!t) {
         t = { id: 't-' + Date.now(), ticketNo: '#' + String(Date.now()).slice(-6), userId: u.id, userName: u.name, topic: 'VIP Activation', status: 'IN_PROGRESS', createdAt: Date.now(), feedback: null, messages: [] };
@@ -5199,53 +5212,53 @@
 
     const BOT_TREE = [
       { t: 'VIP', c: [
-        { t: 'Paid VIP plan', a: 'VIP page pe 15 din se 1 saal tak ke plan hain. Plan chunein, payment karein aur screenshot yahan bhejein. Payment non-refundable hai. Time khatam hone par account apne aap FREE ho jata hai.' },
-        { t: 'Broker se free VIP', a: 'Hamare partner link se broker account kholein, kam se kam $200 add karein, Profile mein broker name aur MT5 ID daalein, phir team ko batayein. 30 din ka VIP milta hai. Mahine mein kam se kam 2 lot trade zaruri hai.' },
-        { t: 'Payment ki, VIP nahi mila', a: 'Team ko screenshot aur transaction ID bhejein. Admin check karke approve karega.' },
-        { t: 'VIP khatam ho gaya', a: 'Time poora hone par VIP apne aap band hota hai. Dobara lene ke liye VIP page dekhein.' }
+        { t: 'Paid VIP plan', a: 'Choose a plan (15 days to 1 year) on the VIP page, pay, and send the screenshot here. Payment is non-refundable. When it ends your account becomes FREE automatically.' },
+        { t: 'Free VIP via broker', a: 'Open an account with our partner link, deposit at least $200, add your broker name and MT5 ID in Profile, then tell the team. VIP lasts 30 days and needs at least 2 lots per month.' },
+        { t: 'Paid but VIP not active', a: 'Send the screenshot and transaction ID to the team. Admin will verify and approve.' },
+        { t: 'VIP expired', a: 'VIP stops automatically when the time ends. See the VIP page to renew.' }
       ] },
       { t: 'Payment', c: [
-        { t: 'UPI / USDT kaise karein', a: 'VIP page pe plan chunke Pay via UPI ya Pay via USDT dabayein. Phir screenshot yahan bhejein. Payment non-refundable hai.' },
-        { t: 'Refund', a: 'Payment non-refundable hai.' }
+        { t: 'How to pay by UPI / USDT', a: 'Pick a plan on the VIP page, tap Pay via UPI or Pay via USDT, then send the screenshot here. Payment is non-refundable.' },
+        { t: 'Refund', a: 'Payments are non-refundable.' }
       ] },
       { t: 'Broker / MT5', c: [
-        { t: 'MT5 ID kahan daalein', a: 'Profile Settings mein broker name aur MT5 ID daal ke Save karein.' },
-        { t: 'Broker account kaise kholein', a: 'VIP & Brokers page se partner link ya IB code use karke account kholein.' }
+        { t: 'Where to add MT5 ID', a: 'Add your broker name and MT5 ID in Profile Settings and tap Save.' },
+        { t: 'How to open a broker account', a: 'Use the partner link or IB code on the VIP & Brokers page.' }
       ] },
       { t: 'Account / Login', c: [
-        { t: 'Password bhool gaye', a: 'Sign In screen pe Forgot password dabayein. Email mein OTP na aaye toh team se baat karein.' },
-        { t: 'Apne aap logout ho gaya', a: 'Ek account ek mobile aur ek desktop pe chalta hai. Naye device pe login karne se purana logout ho jata hai.' },
-        { t: 'Account delete karna', a: 'Menu mein Sign Out ke neeche Delete My Account hai. Delete hone par data wapas nahi aata.' }
+        { t: 'Forgot password', a: 'Tap Forgot password on the Sign In screen. If no code arrives, contact the team.' },
+        { t: 'Logged out automatically', a: 'One account works on one mobile and one desktop. A new login logs out the old device.' },
+        { t: 'Delete my account', a: 'Use Delete My Account below Sign Out. Deleted data cannot be restored.' }
       ] },
       { t: 'Signals / App', c: [
-        { t: 'Signal nahi dikh raha', a: 'Open signals ki Entry, SL aur TP sirf VIP ko dikhti hai. VIP hain toh app band karke dobara kholein.' },
-        { t: 'Notification / awaaz nahi', a: 'Notification Allow karein, app mein ek baar tap karein aur phone ka media volume badhayein. App band hone par abhi alert nahi aata.' },
-        { t: 'Chart nahi khul raha', a: 'Internet check karein, refresh dabayein ya timeframe badal ke dekhein.' },
-        { t: 'Chat mein message nahi ja raha', a: 'Internet check karein. Rules todne par chat ban ho sakti hai.' }
+        { t: 'Signal not visible', a: 'Entry, SL and TP of open signals are for VIP only. If you are VIP, close and reopen the app.' },
+        { t: 'No alert sound', a: 'Tap once inside the app and raise your media volume. There are no alerts while the app is closed.' },
+        { t: 'Chart not loading', a: 'Check your internet, refresh, or change the timeframe.' },
+        { t: 'Cannot send chat message', a: 'Check your internet. Chat can be banned for breaking rules.' }
       ] },
-      { t: 'Kuch aur', a: 'Apni problem neeche likhein ya team se baat karein.' }
+      { t: 'Something else', a: 'Type your problem below or contact the team.' }
     ];
     let _botPath = [];
     function _botRoot() {
       const extra = (state.botExtra || []).map(x => ({ t: x.q, a: x.a, id: x.id }));
-      return extra.length ? [...BOT_TREE, { t: 'Aur sawal', c: extra }] : BOT_TREE;
+      return extra.length ? [...BOT_TREE, { t: 'More questions', c: extra }] : BOT_TREE;
     }
     function renderBotMenu() {
       const box = document.getElementById('bot-menu'); if (!box) return;
       const u = currentUser();
       const btn = (label, fn) => `<button type="button" onclick="${fn}" class="w-full text-left px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-[11px] font-semibold text-zinc-200 btn-press">${label}</button>`;
       if (isSupportStaff(u)) {
-        box.innerHTML = u.role !== 'admin' ? '' : '<div class="text-[10px] font-bold text-zinc-400">BOT KE SAWAL (aapke jode hue)</div>'
-          + (state.botExtra || []).map(x => btn(esc(x.q) + ' (hatane ke liye dabayein)', `removeBotQuestion('${esc(x.id)}')`)).join('')
-          + btn('+ Naya sawal jodein', 'addBotQuestion()');
+        box.innerHTML = u.role !== 'admin' ? '' : '<div class="text-[10px] font-bold text-zinc-400">BOT QUESTIONS (added by you)</div>'
+          + (state.botExtra || []).map(x => btn(esc(x.q) + ' (tap to remove)', `removeBotQuestion('${esc(x.id)}')`)).join('')
+          + btn('+ Add new question', 'addBotQuestion()');
         return;
       }
       let list = _botRoot(), node = null;
       for (const i of _botPath) { node = list[i]; if (!node) { _botPath = []; node = null; list = _botRoot(); break; } list = node.c || []; }
-      let html = `<div class="text-xs font-bold text-white">${node ? esc(node.t) : 'Namaste! Kis cheez mein madad chahiye?'}</div>`;
-      if (node?.a) html += `<div class="text-[11px] text-zinc-300 leading-relaxed">${esc(node.a)}</div>` + btn('Team se baat karein', 'botTalkToTeam()');
+      let html = `<div class="text-xs font-bold text-white">${node ? esc(node.t) : 'Hello! What do you need help with?'}</div>`;
+      if (node?.a) html += `<div class="text-[11px] text-zinc-300 leading-relaxed">${esc(node.a)}</div>` + btn('Talk to our team', 'botTalkToTeam()');
       else html += list.map((n, i) => btn(`${i + 1}. ${esc(n.t)}`, `botGo(${i})`)).join('');
-      if (_botPath.length) html += btn('← Wapas', 'botBack()');
+      if (_botPath.length) html += btn('← Back', 'botBack()');
       box.innerHTML = html;
     }
     function botGo(i) { _botPath.push(i); renderBotMenu(); }
@@ -5255,21 +5268,21 @@
       for (const i of _botPath) { const n = list[i]; if (!n) break; names.push(n.t); list = n.c || []; }
       const topic = names.join(' > ') || 'Support Request';
       _botPath = [];
-      const t = createSupportTicket(topic, 'Mujhe is mein madad chahiye: ' + topic);
-      t.messages.push(_botMsg('Hamari team aapko guide karegi. Jo detail ya screenshot hai, yahan bhej dein.'));
+      const t = createSupportTicket(topic, 'I need help with: ' + topic);
+      t.messages.push(_botMsg('Our team will guide you. Send any details or screenshot here.'));
       saveState(); renderSupport();
     }
     function addBotQuestion() {
-      showActionModal({ title: 'Naya sawal', desc: 'Ye user ke support menu mein dikhega.',
-        fields: [{ id: 'q', label: 'Sawal' }, { id: 'a', label: 'Jawab' }], confirmText: 'Add',
+      showActionModal({ title: 'New question', desc: 'This appears in the user support menu.',
+        fields: [{ id: 'q', label: 'Question' }, { id: 'a', label: 'Answer' }], confirmText: 'Add',
         onConfirm: v => {
-          if (!v.q.trim() || !v.a.trim()) return toast('Sawal aur jawab dono likhein.', 'error');
+          if (!v.q.trim() || !v.a.trim()) return toast('Enter both question and answer.', 'error');
           state.botExtra = [...(state.botExtra || []), { id: 'q-' + Date.now(), q: v.q.trim(), a: v.a.trim() }];
           saveState(); renderSupport();
         } });
     }
     function removeBotQuestion(id) {
-      showActionModal({ title: 'Sawal hatayein?', desc: '', confirmText: 'Remove', onConfirm: () => {
+      showActionModal({ title: 'Remove question?', desc: '', confirmText: 'Remove', onConfirm: () => {
         state.botExtra = (state.botExtra || []).filter(x => x.id !== id); saveState(); renderSupport();
       } });
     }
@@ -5540,7 +5553,7 @@
       if (!t || t.status === 'CLOSED') {
         t = createSupportTicket('Support Request', inp.value.trim() || 'Attachment');
         if (img) t.messages[0].img = img;
-        if (!isSupportStaff(u)) t.messages.push(_botMsg('Aapka message mil gaya. Hamari team jald aapko guide karegi.'));
+        if (!isSupportStaff(u)) t.messages.push(_botMsg('We received your message. Our team will guide you shortly.'));
       } else {
         t.messages.push({ id: 'm-'+Date.now(), sender: u.role === 'admin' ? 'admin' : (u.isMod ? 'MOD' : 'USER'), name: u.name, text: inp.value.trim() || 'Attachment', img, ts: Date.now() });
       }
@@ -5745,9 +5758,9 @@
       const execType = document.getElementById('as-exec').value;
       const initStatus = document.getElementById('as-init-status').value;
       state.signals.unshift({ id: 's-' + Date.now(), pair, dir, entry, sl: document.getElementById('as-sl').value.trim(), tp1: document.getElementById('as-tp1').value.trim(), tp2: document.getElementById('as-tp2').value.trim() || '-', tp3: document.getElementById('as-tp3').value.trim() || '-', note: document.getElementById('as-note').value.trim(), img, execType, status: initStatus, time: fmtTime(Date.now()) });
-      state.community.push({ id: 'c-' + Date.now(), name: 'CTFX Auto-Bot', role: 'BOT', text: `NEW VIP SIGNAL (${initStatus}): ${pair} ${dir} — Open VIP Signals for Entry/SL/TP.`, ts: Date.now() });
+      state.community.push({ id: 'c-' + Date.now(), name: 'CTFX Auto-Bot', role: 'BOT', text: `NEW VIP SIGNAL posted. Open VIP Signals.`, ts: Date.now() });
       saveState(); e.target.reset(); renderSignals(); renderCommunity(); pushNotification('SIGNAL', `New ${pair} ${dir} Signal`, 'Open VIP Signals for Entry, SL and TP.', false, true, 'VIP');
-      pushNotification('VIP', `New ${pair} VIP Setup Posted`, 'Upgrade to VIP to unlock live Entry, SL & TP levels.', false, true, 'FREE_ONLY'); toast('Signal published!', 'success');
+ toast('Signal published!', 'success');
     }
     function renderAdminPassRequests() {
       const box = document.getElementById('adm-pass-requests'), reqs = state.passwordRequests || [];
@@ -5821,6 +5834,7 @@
             <button onclick="editUserMT5('${esc(u.id)}')" class="px-2 py-1 rounded bg-zinc-700/60 text-zinc-200 font-bold text-[10px] btn-press">Edit MT5</button>
             <button onclick="toggleRole('${esc(u.id)}')" class="px-2 py-1 rounded bg-zinc-800 border border-white/15/15 text-zinc-300 font-bold text-[10px] btn-press">${u.role==='VIP'?'Set FREE':'Set VIP'}</button>
             <button onclick="setCustomUserPass('${esc(u.id)}')" class="px-2 py-1 rounded bg-white/10 text-zinc-200 font-bold text-[10px] btn-press">Set Pass</button>
+            <button onclick="toggleSignalPerm('${esc(u.id)}')" class="px-2 py-1 rounded bg-white/10 text-zinc-300 font-bold text-[10px] btn-press">Signals: ${u.canSignal ? 'Unlocked' : 'Locked'}</button>
             <button onclick="toggleModerator('${esc(u.id)}')" class="px-2 py-1 rounded bg-white/10 text-zinc-300 font-bold text-[10px] btn-press">${u.isMod?'Remove Mod':'Make Mod'}</button>
             <button onclick="toggleChatBan('${esc(u.id)}')" class="px-2 py-1 rounded bg-white/10 text-zinc-200 font-bold text-[10px] btn-press">${u.chatBanned?'Unban Chat':'Mute Chat'}</button>
             <button onclick="confirmDeleteAccount('${esc(u.id)}')" class="px-2 py-1 rounded bg-rose-500/20 text-rose-300 font-bold text-[10px] btn-press">Delete</button>
@@ -5832,7 +5846,7 @@
     }
     function _ibBlocked(u, source) {
       if (source !== 'IB' || (u?.mt5Id && u?.brokerName)) return false;
-      toast(`@${u.username} ne profile mein broker name aur MT5 ID dono nahi daali. IB VIP ke liye dono zaruri hain.`, 'error');
+      toast(`@${u.username} has not added both broker name and MT5 ID. Both are required for IB VIP.`, 'error');
       return true;
     }
     function grantVIP(id, source, days) {
@@ -6335,7 +6349,7 @@
 
     function saveAppLaunch(e) {
       e.preventDefault();
-      if (currentUser()?.role !== 'admin') { toast('Admin only.', 'error'); return; }
+      if (currentUser()?.role !== 'admin' && !currentUser()?.canSignal) { toast('Signal posting is locked for your account.', 'error'); return; }
       const g = id => (document.getElementById(id)?.value || '').trim();
       state.appLaunch = {
         enabled: !!document.getElementById('adm-al-enabled')?.checked,
@@ -6572,7 +6586,7 @@
           await _showBlob(box, blob);
         } catch (e) {
           b.disabled = false; b.textContent = '⬇ Download in App';
-          toast('Download nahi hua. Internet, storage ya file link check karein.', 'error');
+          toast('Download failed. Check your internet, storage or the file link.', 'error');
         }
       };
     }
@@ -6746,7 +6760,29 @@
       toast(state.notifPrefs.vibrate ? 'Vibration turned ON' : 'Vibration turned OFF', 'info');
     }
     let _audioCtx = null;
+    // CTFX signature tone: soft bell, rising notes, played twice
+    let _chimeCtx = null;
+    function _ctfxChime() {
+      try {
+        _chimeCtx = _chimeCtx || new (window.AudioContext || window.webkitAudioContext)();
+        _chimeCtx.resume();
+        const t0 = _chimeCtx.currentTime + 0.05;
+        const out = _chimeCtx.createDynamicsCompressor();
+        out.connect(_chimeCtx.destination);
+        [0, 0.9].forEach(start => [659.25, 830.61, 987.77, 1318.5].forEach((f, i) => {
+          [[1, 0.6], [2, 0.18], [3, 0.07]].forEach(([mult, vol]) => {
+            const o = _chimeCtx.createOscillator(), g = _chimeCtx.createGain(), t = t0 + start + i * 0.11;
+            o.type = 'sine'; o.frequency.value = f * mult;
+            g.gain.setValueAtTime(0.0001, t);
+            g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + (i === 3 ? 0.7 : 0.35));
+            o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.8);
+          });
+        }));
+      } catch (e) {}
+    }
     function playNotifSound(type = 'ALERT') {
+      if (type === 'SIGNAL') return _ctfxChime();
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return;
@@ -6849,6 +6885,7 @@
       if (state.notifications.length > 50) state.notifications = state.notifications.slice(0, 50);
       saveState();
       renderNotifications();
+      return; // list only: popup + sound are reserved for new trade signals
       if (audience === 'VIP' && !hasVIPAccess()) return;
       if (audience === 'FREE_ONLY' && hasVIPAccess()) return;
       if (!p.enabled) return;
@@ -6886,7 +6923,7 @@
     function renderNotifications() {
       syncNotifPrefUI();
       const isVIP = hasVIPAccess();
-      const list = (state.notifications || []).filter(n => isVIP ? (n.audience !== 'FREE_ONLY') : (n.audience !== 'VIP'));
+      const list = (state.notifications || []).filter(n => isVIP ? (n.audience !== 'FREE_ONLY') : (n.audience !== 'VIP' && !(n.type === 'SIGNAL' && !/HIT|CLOSED/i.test(n.title + n.body))));
       const unread = list.filter(n => !n.read).length;
       const badge = document.getElementById('hdr-notif-badge');
       if (badge) {
@@ -7324,9 +7361,20 @@
   </script>
 <a id="apk-btn" href="ctfx.apk" download class="hidden fixed bottom-24 right-3 z-[105] px-3 py-2 rounded-xl bg-zinc-200 text-zinc-950 text-[11px] font-bold shadow-2xl">⬇ Android App</a>
 <script>
-  if (/Android/i.test(navigator.userAgent) && !/CTFXApp/.test(navigator.userAgent)) {
-    fetch('ctfx.apk', { method: 'HEAD' }).then(r => { if (r.ok) document.getElementById('apk-btn').classList.remove('hidden'); }).catch(() => {});
-  }
+  (function () {
+    var btn = document.getElementById('apk-btn'), ua = navigator.userAgent;
+    var inApp = /CTFXApp/.test(ua), mine = Number((ua.match(/CTFXApp\/(\d+)/) || [])[1] || 0);
+    if (!/Android/i.test(ua)) return;
+    function check() {
+      fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (v) {
+        if (!v || (inApp && v.code <= mine)) return;
+        btn.href = 'ctfx.apk?v=' + v.code;
+        btn.textContent = inApp ? '⬆ Update App' : '⬇ Android App';
+        btn.classList.remove('hidden');
+      }).catch(function () {});
+    }
+    check(); setInterval(check, 600000);
+  })();
 </script>
 </body>
 </html>
