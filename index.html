@@ -4017,7 +4017,7 @@
       else if (h >= 17 && h < 22) { name = 'NEW YORK SESSION'; desc = 'USD pairs & indices active.'; color = 'text-zinc-200'; badge = 'NY'; next = 'Closes 22:00 UTC'; }
       document.getElementById('hdr-session-text').textContent = name;
       const shortEl = document.getElementById('hdr-session-short');
-      if (shortEl) shortEl.textContent = badge === 'PEAK' ? 'LDN/NY' : badge;
+      if (shortEl) shortEl.textContent = badge === 'PEAK' ? 'LDN/NY' : badge === 'OFF' ? 'MARKET CLOSED' : badge;
       document.getElementById('hdr-session-dot').className = `w-1.5 h-1.5 rounded-full ${badge==='OFF'?'bg-zinc-500':'bg-emerald-400 animate-pulse'}`;
       document.getElementById('dash-session-name').textContent = name;
       document.getElementById('dash-session-name').className = `text-xs font-black ${color}`;
@@ -7369,12 +7369,29 @@
       fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (v) {
         if (!v || (inApp && v.code <= mine)) return;
         btn.href = 'ctfx.apk?v=' + v.code;
+        if (inApp) {
+          btn.removeAttribute('download');
+          btn.href = 'https://raw.githubusercontent.com/iamakforex-cpu/CTFX/main/ctfx.apk?v=' + v.code;
+        }
         btn.textContent = inApp ? '⬆ Update App' : '⬇ Android App';
         btn.classList.remove('hidden');
       }).catch(function () {});
     }
     check(); setInterval(check, 600000);
   })();
+</script>
+<script>
+  // iPhone / iPad: show how to add the app to the Home Screen
+  if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone) {
+    var ib = document.getElementById('pwa-install-banner');
+    if (ib) {
+      ib.querySelectorAll('div').forEach(function (d) {
+        if (d.textContent.trim() === 'Add to Home Screen for full app feel') { d.textContent = 'Open in Safari, tap Share, then Add to Home Screen'; d.classList.remove('truncate'); }
+      });
+      ib.querySelectorAll('button').forEach(function (b) { if (b.textContent.trim() === 'Install') b.classList.add('hidden'); });
+      ib.classList.remove('hidden');
+    }
+  }
 </script>
 </body>
 </html>
