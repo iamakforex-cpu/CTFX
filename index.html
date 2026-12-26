@@ -2328,6 +2328,7 @@
         <section id="view-community" class="hidden space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h1 class="text-lg font-extrabold text-white">Members Community Chat</h1>
+            <button type="button" id="chat-mute-btn" onclick="toggleChatMute()" class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-zinc-800 text-zinc-300 border border-white/10 btn-press">🔔 Chat alerts on</button>
             <span id="comm-cooldown-pill" class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-zinc-800 text-zinc-300 border border-white/10">Slow Mode: Off</span>
           </div>
           <div id="comm-box" class="surface-card rounded-2xl bg-zinc-900 border border-white/10 p-3.5 h-80 overflow-y-auto space-y-2.5"></div>
@@ -3388,6 +3389,15 @@
             _alertUser('SIGNAL', `New ${fresh[0].pair} ${fresh[0].dir} Signal`, 'Open VIP Signals for Entry, SL and TP.');
           }
         }
+        const bc = String(state.broadcast || ''), lastBc = localStorage.getItem('ctfx_seen_bc');
+        try { localStorage.setItem('ctfx_seen_bc', bc); } catch (e) {}
+        if (me && me.role !== 'admin' && bc && lastBc !== null && bc !== lastBc) {
+          if (/^SIGNAL ALERT/.test(bc)) {
+            if (/TP\s?\d? ?HIT|HIT TP/i.test(bc)) _alertUser('TP', '🎯 Take Profit Hit!', bc.replace('SIGNAL ALERT: ', ''));
+          } else {
+            _alertUser('ADMIN', '📢 CTFX Alert', bc);
+          }
+        }
         _alertReady = true;
       } finally {
         _applyingCloud = false;
@@ -3597,6 +3607,35 @@
       }
     }
 
+    function _paintChatMute() {
+      const b = document.getElementById('chat-mute-btn');
+      if (b) b.textContent = localStorage.getItem('ctfx_chat_mute') ? '🔕 Chat muted' : '🔔 Chat alerts on';
+    }
+    function toggleChatMute() {
+      if (localStorage.getItem('ctfx_chat_mute')) localStorage.removeItem('ctfx_chat_mute');
+      else localStorage.setItem('ctfx_chat_mute', '1');
+      _paintChatMute();
+    }
+
+    // ---- VIP welcome ----
+    function _vipCongrats() {
+      const u = currentUser(); if (!u || u.role !== 'VIP') return;
+      const key = 'ctfx_vip_seen_' + u.id, val = String(u.vipExpiry || 'yes');
+      if (localStorage.getItem(key) === val) return;
+      localStorage.setItem(key, val);
+      const till = u.vipExpiry ? ` Your VIP is valid until ${new Date(u.vipExpiry).toLocaleDateString()}.` : '';
+      setTimeout(() => {
+        _alertUser('VIP', '🎉 Congratulations! 👑', 'You are now a proud member of the CTFX VIP Community. Premium signals are unlocked for you.' + till);
+        for (let i = 0; i < 60; i++) {
+          const c = document.createElement('div');
+          c.style.cssText = `position:fixed;top:-12px;left:${Math.random() * 100}vw;width:8px;height:12px;z-index:2000;pointer-events:none;background:hsl(${Math.random() * 360},90%,60%)`;
+          document.body.appendChild(c);
+          c.animate([{ transform: 'translateY(0) rotate(0)' }, { transform: `translateY(105vh) rotate(${Math.random() * 900}deg)` }],
+            { duration: 1800 + Math.random() * 1800, delay: Math.random() * 500, fill: 'forwards' }).onfinish = () => c.remove();
+        }
+      }, 800);
+    }
+
     // ---- Members chat: Supabase realtime ----
     let _chatSub = null;
     const _chatKnown = new Set();
@@ -3624,8 +3663,14 @@
       if (currentUser()?.role === 'admin') sb.from('chat_messages').delete().lt('ts', oldest).then(() => {});
       const { data, error } = await sb.from('chat_messages').select('*').gte('ts', oldest).order('ts', { ascending: false }).limit(100);
       if (error) return toast('Chat load failed: ' + error.message, 'error');
-      const fresh = _chatLoaded ? data.filter(r => !_chatKnown.has(r.id) && r.user_id !== currentUser()?.id) : [];
+      const fresh = _chatLoaded ? data.filter(r => !_chatKnown.has(r.id) && r.user_id !== currentUser()?.id && r.role !== 'BOT') : [];
       _chatLoaded = true;
+      if (fresh.length && !localStorage.getItem('ctfx_chat_mute') && state.notifPrefs?.enabled !== false) {
+        const m = fresh[0];
+        if (state.notifPrefs?.sound !== false) playNotifSound('CHAT');
+        toast(m.name + ': ' + m.body, 'info');
+        if (window.CTFX) window.CTFX.notify(m.name, m.body);
+      }
       state.community = data.reverse().map(_chatFromRow);
       state.community.forEach(m => _chatKnown.add(m.id));
       renderCommunity();
@@ -4347,6 +4392,7 @@
       if (!window._ctfxSessionTimer) window._ctfxSessionTimer = setInterval(updateLiveSession, 1000);
       if (typeof initSupabaseCloudSync === 'function') initSupabaseCloudSync();
       initChatSync();
+      _paintChatMute(); _vipCongrats();
       _checkDevice();
       if (!window._ctfxDevTimer) window._ctfxDevTimer = setInterval(_checkDevice, 20000);
       if (sb && currentUser()) sb.from('profiles').update({ last_seen: new Date().toISOString() }).eq('id', currentUser().id).then(() => {});
@@ -6781,8 +6827,31 @@
         }));
       } catch (e) {}
     }
+    // [frequency, start seconds, length] per alert type
+    const _TONES = {
+      TP:    [[523, 0, .15], [659, .12, .15], [784, .24, .15], [1047, .36, .5]],
+      ADMIN: [[880, 0, .18], [880, .25, .18], [1175, .5, .4]],
+      CHAT:  [[1400, 0, .07], [1750, .08, .09]],
+      VIP:   [[523, 0, .18], [523, .2, .1], [784, .32, .25], [659, .6, .15], [784, .76, .15], [1047, .92, .8]]
+    };
+    function _ctfxTone(type) {
+      try {
+        _chimeCtx = _chimeCtx || new (window.AudioContext || window.webkitAudioContext)();
+        _chimeCtx.resume();
+        const t0 = _chimeCtx.currentTime + 0.05;
+        _TONES[type].forEach(([f, at, len]) => {
+          const o = _chimeCtx.createOscillator(), g = _chimeCtx.createGain(), t = t0 + at;
+          o.type = 'triangle'; o.frequency.value = f;
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(type === 'CHAT' ? 0.3 : 0.8, t + 0.01);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+          o.connect(g); g.connect(_chimeCtx.destination); o.start(t); o.stop(t + len + 0.05);
+        });
+      } catch (e) {}
+    }
     function playNotifSound(type = 'ALERT') {
       if (type === 'SIGNAL') return _ctfxChime();
+      if (_TONES[type]) return _ctfxTone(type);
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return;
