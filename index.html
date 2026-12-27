@@ -4528,6 +4528,15 @@
     }
     function updateSignalStatus(sigId, newStatus) {
       const s = state.signals.find(x => x.id === sigId); if (!s) return;
+      const me = currentUser();
+      if (me?.role !== 'admin') {
+        if (!me?.canSignal) return;
+        sb.rpc('mod_update_signal', { sig_id: sigId, new_status: newStatus }).then(({ error }) => {
+          if (error) return toast('Update failed: ' + error.message, 'error');
+          s.status = s.result = newStatus; renderSignals(); toast('Signal updated.', 'success');
+        });
+        return;
+      }
       const tpSlStatuses = ['TP1 HIT','TP2 HIT','TP3 HIT','HIT TP','SL HIT','HIT SL'];
       if (tpSlStatuses.includes(newStatus)) s.result = newStatus;
       else if (newStatus === 'ACTIVE') s.result = '';
@@ -4747,6 +4756,7 @@
               <button onclick="copySignalLevels('${esc(s.id)}')" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/10 text-zinc-300 text-[9px] font-bold btn-press">Copy Levels</button>
               <span class="text-[9px] text-zinc-400 font-semibold">${Number(s.pips) ? `${Number(s.pips) > 0 ? '+' : ''}${Number(s.pips)} pips • ` : ''}${esc(s.time || 'Educational')}</span>
             </div>
+            ${!isAdmin && u?.canSignal && s.status !== 'CLOSED' ? `<div class="flex flex-wrap gap-1">${['TP1 HIT','TP2 HIT','TP3 HIT','SL HIT'].map(st => `<button type="button" onclick="updateSignalStatus('${esc(s.id)}','${st}')" class="px-2 py-1 rounded text-[10px] font-bold btn-press" style="background:${st[0] === 'S' ? '#dc2626' : '#16a34a'};color:#fff">${st}</button>`).join('')}</div>` : ''}
             ${isAdmin ? `
               <div class="pt-1.5 border-t border-white/10 flex flex-wrap gap-1">
                 <button onclick="updateSignalStatus('${esc(s.id)}','ACTIVE')" class="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200 text-[9px] font-bold btn-press">ACTIVE</button>
