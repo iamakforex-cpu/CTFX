@@ -84,6 +84,10 @@ jobs:
               });
               final String host = Uri.parse("__URL__").getHost();
               web.setWebViewClient(new WebViewClient() {
+                @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError err) {
+                  if (!r.isForMainFrame()) return;
+                  v.loadDataWithBaseURL(null, "<body style='background:#09090b;color:#fff;font-family:sans-serif;text-align:center;padding-top:40vh'><h3>No Internet Connection</h3><p>Please check your mobile data or Wi-Fi.</p><a href='__URL__' style='color:#09090b;background:#fff;padding:10px 22px;border-radius:12px;text-decoration:none'>Retry</a></body>", "text/html", "utf-8", null);
+                }
                 @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                   Uri u = r.getUrl();
                   if (!r.isForMainFrame() || host.equals(u.getHost())) return false;
