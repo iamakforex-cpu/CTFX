@@ -1,0 +1,26 @@
+name: Update News Calendar
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+permissions:
+  contents: write
+jobs:
+  news:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download this week's calendar
+        run: |
+          curl -fsSL -A "Mozilla/5.0" https://nfs.faireconomy.media/ff_calendar_thisweek.json -o new.json
+          python3 -c "import json; assert isinstance(json.load(open('new.json')), list)"
+          mv new.json news.json
+      - name: Save
+        run: |
+          git config user.name github-actions
+          git config user.email actions@github.com
+          git add news.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Update news calendar"
+          git pull --rebase
+          git push
