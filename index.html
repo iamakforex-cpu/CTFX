@@ -5834,26 +5834,8 @@
       loadEventsHighImpactNews(true);
     }
     function loadEventsHighImpactNews(force) {
-      const box = document.getElementById('events-high-impact-box'); if (!box) return;
-      const theme = document.documentElement.classList.contains('light') ? 'light' : 'dark';
-      if (!force && box.dataset.loaded === '1' && box.dataset.theme === theme && box.dataset.scope === _eventsNewsScope) return;
-      box.dataset.loaded = '1';
-      box.dataset.theme = theme;
-      box.dataset.scope = _eventsNewsScope;
-      box.innerHTML = `<div class="tradingview-widget-container"><div class="tradingview-widget-container__widget"></div></div>`;
-      const s = document.createElement('script');
-      s.src = 'https://s3.tradingview.com/external-embedding/embed-widget-events.js';
-      s.async = true;
-      s.innerHTML = JSON.stringify({
-        colorTheme: theme,
-        isTransparent: true,
-        width: '100%',
-        height: '400',
-        locale: 'en',
-        importanceFilter: '1',
-        countryFilter: _eventsNewsScope
-      });
-      box.querySelector('.tradingview-widget-container').appendChild(s);
+      const usOnly = String(_eventsNewsScope).toLowerCase().startsWith('us');
+      _ffShort(document.getElementById('events-high-impact-box'), usOnly ? ['USD'] : ['USD', 'EUR', 'GBP', 'JPY', 'AUD', 'CAD'], 10);
     }
     function renderEvents() {
       const now = new Date(), mid = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -7246,24 +7228,22 @@
       box.querySelector('.tradingview-widget-container').appendChild(s);
     }
     function loadHomeNewsWidget(force) {
-      const box = document.getElementById('tv-home-news-box'); if (!box) return;
-      if (!force && box.dataset.loaded === '1') return;
-      box.dataset.loaded = '1';
-      const theme = document.documentElement.classList.contains('light') ? 'light' : 'dark';
-      box.innerHTML = `<div class="tradingview-widget-container" style="height:255px;width:100%"><div class="tradingview-widget-container__widget"></div></div>`;
-      const s = document.createElement('script');
-      s.src = 'https://s3.tradingview.com/external-embedding/embed-widget-events.js';
-      s.async = true;
-      s.innerHTML = JSON.stringify({
-        colorTheme: theme,
-        isTransparent: true,
-        width: '100%',
-        height: 255,
-        locale: 'en',
-        importanceFilter: '1',
-        countryFilter: 'us'
-      });
-      box.querySelector('.tradingview-widget-container').appendChild(s);
+      _ffShort(document.getElementById('tv-home-news-box'), ['USD'], 4);
+    }
+    // next red folder events from ForexFactory
+    async function _ffShort(box, curs, limit) {
+      if (!box) return;
+      const note = t => `<div class="p-4 text-center text-xs text-zinc-400">${t}</div>`;
+      try {
+        const r = await fetch('news.json?t=' + Math.floor(Date.now() / 600000), { cache: 'no-store' });
+        if (!r.ok) throw new Error();
+        const list = (await r.json()).filter(n => n.impact === 'High' && curs.includes(n.country) && new Date(n.date) > Date.now())
+          .sort((x, y) => new Date(x.date) - new Date(y.date)).slice(0, limit);
+        box.innerHTML = list.length ? list.map(n => `<div class="flex gap-2 p-2 mb-1 rounded-xl bg-zinc-950" style="border-left:4px solid #ef4444">
+          <div class="w-20 text-[10px] font-bold text-zinc-300">${new Date(n.date).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</div>
+          <div class="flex-1 text-[11px] font-bold text-white">${esc(n.country)} • ${esc(n.title)}</div></div>`).join('')
+          : note('No more red folder news this week.');
+      } catch (e) { box.innerHTML = note('Calendar is not available right now.'); }
     }
     function previewAdImgSelected(inp) {
       const lbl = document.getElementById('ad-img-lbl');
