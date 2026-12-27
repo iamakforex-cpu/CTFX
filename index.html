@@ -1121,6 +1121,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="CTFX" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
+<style>#signals-list,#view-signals,#view-home,#view-analysis{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}#view-signals input,#view-signals textarea,#view-analysis input,#view-analysis textarea{-webkit-user-select:text;user-select:text}</style>
 </head>
 <body class="min-h-screen relative">
 
@@ -3328,6 +3329,33 @@
       if (currentUser()?.role === 'admin' && _cloudLoaded && _pruneOldPhotos()) saveState();
     }, 60000);
 
+    // Uploaded photos / PDFs go to Storage; the database keeps only the link
+    let _offloadJob = null, _offloadWarned = false;
+    function _offloadFiles() {
+      return _offloadJob || (_offloadJob = (async () => {
+        let moved = 0;
+        const walk = async obj => {
+          for (const k in obj) {
+            const v = obj[k];
+            if (v && typeof v === 'object') await walk(v);
+            else if (typeof v === 'string' && v.startsWith('data:') && v.length > 3000) {
+              const blob = await (await fetch(v)).blob();
+              const path = Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.' + (blob.type.split('/')[1] || 'bin').split('+')[0];
+              const { error } = await sb.storage.from('media').upload(path, blob, { contentType: blob.type, cacheControl: '31536000' });
+              if (error) {
+                if (!_offloadWarned) { _offloadWarned = true; toast('File upload failed: ' + error.message, 'error'); }
+                continue;
+              }
+              obj[k] = sb.storage.from('media').getPublicUrl(path).data.publicUrl;
+              moved++;
+            }
+          }
+        };
+        for (const k of SHARED_STATE_KEYS) if (state[k] && typeof state[k] === 'object') await walk(state[k]);
+        if (moved) try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
+      })().finally(() => { _offloadJob = null; }));
+    }
+
     function _pushSharedStateToSupabase() {
       if (_applyingCloud || typeof sb === 'undefined' || !sb) return;
       const u = typeof currentUser === 'function' ? currentUser() : null;
@@ -3336,6 +3364,7 @@
       _cloudSyncTimer = setTimeout(async () => {
         try {
           _pruneOldPhotos();
+          await _offloadFiles();
           const shared = _extractSharedState();
           const all = shared.signals || [];
           const vipRes = await sb.from('app_state').upsert({ id: 'ctfx_vip', data: { signals: all }, updated_at: new Date().toISOString() });
@@ -3391,6 +3420,14 @@
             _alertUser('SIGNAL', `New ${fresh[0].pair} ${fresh[0].dir} Signal`, 'Open VIP Signals for Entry, SL and TP.');
           }
         }
+        if (me) {
+          let old = null;
+          try { old = JSON.parse(localStorage.getItem('ctfx_seen_analysis')); } catch (e) {}
+          const all = state.dailyAnalysis || [];
+          const post = old && all.find(x => !old.includes(x.id) && Date.now() - (x.ts || 0) < 6 * 3600000);
+          try { localStorage.setItem('ctfx_seen_analysis', JSON.stringify(all.map(x => x.id).concat(old || []).slice(0, 200))); } catch (e) {}
+          if (post && me.role !== 'admin') _alertUser('ANALYSIS', `📊 New ${post.pair} Analysis`, post.title || 'Open Daily Analysis to view it.');
+        }
         const bc = String(state.broadcast || ''), stamp = bc + '|' + (state.broadcastAt || ''), lastBc = localStorage.getItem('ctfx_seen_bc');
         try { localStorage.setItem('ctfx_seen_bc', stamp); } catch (e) {}
         if (me && me.role !== 'admin' && bc && lastBc !== null && stamp !== lastBc) {
@@ -3442,7 +3479,7 @@
       try {
         localStorage.setItem(STORE_KEY, JSON.stringify(state));
       } catch (e) {
-        toast('Storage full! Try removing large images.', 'error');
+        if (currentUser()?.role !== 'admin') toast('Storage full! Try removing large images.', 'error');
       }
       _pushSharedStateToSupabase();
       _syncChatUp();
@@ -3636,6 +3673,29 @@
             { duration: 1800 + Math.random() * 1800, delay: Math.random() * 500, fill: 'forwards' }).onfinish = () => c.remove();
         }
       }, 800);
+    }
+
+    // ---- US red folder news: alert 10 minutes before ----
+    let _newsList = [], _newsAt = 0;
+    async function _checkNews() {
+      if (!currentUser()) return;
+      if (Date.now() - _newsAt > 30 * 60000) {
+        _newsAt = Date.now();
+        try {
+          const r = await fetch('news.json?t=' + _newsAt, { cache: 'no-store' });
+          if (r.ok) _newsList = (await r.json()).filter(n => n.country === 'USD' && n.impact === 'High');
+        } catch (e) { _newsAt = 0; }
+      }
+      let done = [];
+      try { done = JSON.parse(localStorage.getItem('ctfx_news_done') || '[]'); } catch (e) {}
+      const due = _newsList.filter(n => {
+        const left = new Date(n.date).getTime() - Date.now();
+        return left > 0 && left <= 10 * 60000 && !done.includes(n.date + n.title);
+      });
+      if (!due.length) return;
+      try { localStorage.setItem('ctfx_news_done', JSON.stringify(due.map(n => n.date + n.title).concat(done).slice(0, 100))); } catch (e) {}
+      const mins = Math.ceil((new Date(due[0].date).getTime() - Date.now()) / 60000);
+      _alertUser('NEWS', `🔴 US News in ${mins} min`, due.map(n => n.title).join(', ') + '. High volatility expected, manage your risk.');
     }
 
     // ---- Members chat: Supabase realtime ----
@@ -4394,6 +4454,8 @@
       if (!window._ctfxSessionTimer) window._ctfxSessionTimer = setInterval(updateLiveSession, 1000);
       if (typeof initSupabaseCloudSync === 'function') initSupabaseCloudSync();
       initChatSync();
+      _checkNews();
+      if (!window._ctfxNews) window._ctfxNews = setInterval(_checkNews, 20000);
       _paintChatMute(); _vipCongrats();
       _checkDevice();
       if (!window._ctfxDevTimer) window._ctfxDevTimer = setInterval(_checkDevice, 20000);
@@ -4765,7 +4827,7 @@
             ${s.note ? `<div class="text-[10px] text-zinc-300 bg-zinc-950/60 px-2.5 py-1.5 rounded-lg">${esc(s.note)}</div>` : ''}
             ${s.img ? `<img src="${esc(s.img)}" alt="Signal chart" class="w-full max-h-44 object-cover rounded-xl border border-white/10" />` : ''}
             <div class="flex items-center justify-between gap-2 pt-1">
-              <button onclick="copySignalLevels('${esc(s.id)}')" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/10 text-zinc-300 text-[9px] font-bold btn-press">Copy Levels</button>
+              
               <span class="text-[9px] text-zinc-400 font-semibold">${Number(s.pips) ? `${Number(s.pips) > 0 ? '+' : ''}${Number(s.pips)} pips • ` : ''}${esc(s.time || 'Educational')}</span>
             </div>
             ${isAdmin || u?.canSignal ? `
@@ -6737,8 +6799,8 @@
         toast('CTFX Book published!', 'success');
       };
       if (file) {
-        if (file.size > 1.6 * 1024 * 1024) {
-          return toast('PDF > 1.6MB! Upload to Google Drive & paste the link instead.', 'error');
+        if (file.size > 20 * 1024 * 1024) {
+          return toast('PDF > 20MB! Upload to Google Drive & paste the link instead.', 'error');
         }
         const r = new FileReader();
         r.onload = () => saveBook(r.result, true);
@@ -6875,6 +6937,8 @@
       TP:    [[523, 0, .15], [659, .12, .15], [784, .24, .15], [1047, .36, .5]],
       ADMIN: [[880, 0, .18], [880, .25, .18], [1175, .5, .4]],
       CHAT:  [[1400, 0, .07], [1750, .08, .09]],
+      NEWS:  [[988, 0, .12], [740, .16, .12], [988, .32, .12], [740, .48, .35]],
+      ANALYSIS: [[587, 0, .16], [880, .18, .16], [740, .36, .4]],
       VIP:   [[523, 0, .18], [523, .2, .1], [784, .32, .25], [659, .6, .15], [784, .76, .15], [1047, .92, .8]]
     };
     function _ctfxTone(type) {
@@ -7545,6 +7609,41 @@
       } catch (e) {}
       setTimeout(function () { spin.style.display = 'none'; busy = false; }, 500);
     });
+  })();
+</script>
+<script>
+  // block copying of signal levels
+  ['copy', 'cut', 'contextmenu'].forEach(function (ev) {
+    document.addEventListener(ev, function (e) {
+      var t = e.target.nodeType === 1 ? e.target : e.target.parentElement;
+      if (t && !t.closest('input,textarea') && t.closest('#signals-list,#view-signals,#view-home')) e.preventDefault();
+    });
+  });
+</script>
+<div id="zoom-view" style="display:none;position:fixed;inset:0;z-index:3500;background:#000;overflow:auto">
+  <img id="zoom-img" alt="" style="display:block;width:100%;max-width:none;margin:auto">
+  <button type="button" id="zoom-close" style="position:fixed;top:14px;right:14px;width:40px;height:40px;border-radius:50%;background:#27272a;color:#fff;font-size:18px">✕</button>
+</div>
+<script>
+  // tap a chart or photo to open it full screen; pinch or double-tap to zoom
+  (function () {
+    var view = document.getElementById('zoom-view'), img = document.getElementById('zoom-img'), scale = 1, start = 0, from = 1, last = 0;
+    function set(v) {
+      var mx = (view.scrollLeft + view.clientWidth / 2) / view.scrollWidth, my = (view.scrollTop + view.clientHeight / 2) / view.scrollHeight;
+      scale = Math.min(5, Math.max(1, v)); img.style.width = scale * 100 + '%';
+      view.scrollLeft = mx * view.scrollWidth - view.clientWidth / 2; view.scrollTop = my * view.scrollHeight - view.clientHeight / 2;
+    }
+    function dist(e) { return Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); }
+    document.addEventListener('click', function (e) {
+      var t = e.target;
+      if (t.tagName !== 'IMG' || t.id === 'zoom-img' || t.naturalWidth < 300 || t.clientWidth < 120 || t.closest('a,button,[onclick],#splash-screen')) return;
+      img.src = t.src; view.style.display = 'block'; set(1);
+    });
+    document.getElementById('zoom-close').onclick = function () { view.style.display = 'none'; };
+    img.addEventListener('click', function () { var n = Date.now(); if (n - last < 300) set(scale > 1 ? 1 : 2.5); last = n; });
+    view.addEventListener('touchstart', function (e) { e.stopPropagation(); if (e.touches.length === 2) { start = dist(e); from = scale; } }, { passive: true });
+    view.addEventListener('touchmove', function (e) { e.stopPropagation(); if (e.touches.length === 2 && start) { e.preventDefault(); set(from * dist(e) / start); } }, { passive: false });
+    view.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   })();
 </script>
 </body>
