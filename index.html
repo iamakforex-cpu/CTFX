@@ -4868,16 +4868,37 @@
       if (type === 'country') Object.entries(curMap).forEach(([k,id]) => document.getElementById(id).className = `px-2 py-1 rounded-lg text-[10px] font-bold btn-press ${k===val?'bg-white text-zinc-950':'bg-zinc-800 text-zinc-300'}`);
       loadNewsWidget(true);
     }
-    function loadNewsWidget(force) {
+    // ForexFactory calendar (news.json is refreshed by the GitHub workflow)
+    async function loadNewsWidget(force) {
       const box = document.getElementById('tv-news-box'); if (!box) return;
       if (!force && box.dataset.loaded === '1') return;
       box.dataset.loaded = '1';
-      const theme = document.documentElement.classList.contains('light') ? 'light' : 'dark';
-      box.innerHTML = `<div class="tradingview-widget-container"><div class="tradingview-widget-container__widget"></div></div>`;
-      const s = document.createElement('script');
-      s.src = 'https://s3.tradingview.com/external-embedding/embed-widget-events.js'; s.async = true;
-      s.innerHTML = JSON.stringify({ colorTheme: theme, isTransparent: true, width: '100%', height: '500', locale: 'en', importanceFilter: newsFilter.impact, countryFilter: newsFilter.country });
-      box.querySelector('.tradingview-widget-container').appendChild(s);
+      const note = t => `<div class="p-6 text-center text-xs text-zinc-400">${t}</div>`;
+      box.innerHTML = note('Loading calendar…');
+      let all;
+      try {
+        const r = await fetch('news.json?t=' + Date.now(), { cache: 'no-store' });
+        if (!r.ok) throw new Error();
+        all = await r.json();
+      } catch (e) {
+        box.dataset.loaded = '';
+        box.innerHTML = note('Calendar is not available. Check your internet and tap Reload.');
+        return;
+      }
+      const curs = String(newsFilter.country).split(',').map(c => ({ us: 'USD', eu: 'EUR', gb: 'GBP', jp: 'JPY', au: 'AUD', ca: 'CAD' })[c]);
+      const imps = String(newsFilter.impact) === '1' ? ['High'] : String(newsFilter.impact) === '0,1' ? ['High', 'Medium'] : ['High', 'Medium', 'Low', 'Holiday'];
+      const color = { High: '#ef4444', Medium: '#f59e0b', Low: '#eab308', Holiday: '#71717a' };
+      const list = all.filter(n => curs.includes(n.country) && imps.includes(n.impact)).sort((x, y) => new Date(x.date) - new Date(y.date));
+      let day = '';
+      box.innerHTML = list.length ? list.map(n => {
+        const d = new Date(n.date), label = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' });
+        const head = label !== day ? `<div class="pt-2 pb-1 px-1 text-[11px] font-extrabold text-white">${esc(day = label)}</div>` : '';
+        return head + `<div class="flex gap-2 items-start p-2 mb-1 rounded-xl bg-zinc-950" style="border-left:4px solid ${color[n.impact] || '#71717a'};opacity:${d < Date.now() ? .5 : 1}">
+          <div class="w-16 text-[10px] font-bold text-zinc-300">${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}<br>${esc(n.country)}</div>
+          <div class="flex-1"><div class="text-[11px] font-bold text-white">${esc(n.title)}</div>
+          <div class="text-[10px] text-zinc-400">Forecast: ${esc(n.forecast || '-')} • Previous: ${esc(n.previous || '-')}</div></div></div>`;
+      }).join('') + '<div class="p-2 text-center text-[9px] text-zinc-500">Source: ForexFactory • This week • Times in your local time</div>'
+        : note('No matching news this week.');
     }
     function loadChart(symbol) {
       const box = document.getElementById('tv-chart-box'); if (!box) return;
