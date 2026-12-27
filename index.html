@@ -4514,6 +4514,7 @@
       copyText(`${s.pair} ${s.dir}\nEntry: ${s.entry}\nSL: ${s.sl}\nTP1: ${s.tp1 || '-'}\nTP2: ${s.tp2 || '-'}\nTP3: ${s.tp3 || '-'}`, `${s.pair} levels copied!`);
     }
     function deleteSignalConfirm(sigId) {
+      if (_modRoute(sigId, 'delete')) return;
       const s = state.signals.find(x => x.id === sigId); if (!s) return;
       showActionModal({
         title: `Delete ${s.pair} Signal?`,
@@ -4528,15 +4529,7 @@
     }
     function updateSignalStatus(sigId, newStatus) {
       const s = state.signals.find(x => x.id === sigId); if (!s) return;
-      const me = currentUser();
-      if (me?.role !== 'admin') {
-        if (!me?.canSignal) return;
-        sb.rpc('mod_update_signal', { sig_id: sigId, new_status: newStatus }).then(({ error }) => {
-          if (error) return toast('Update failed: ' + error.message, 'error');
-          s.status = s.result = newStatus; renderSignals(); toast('Signal updated.', 'success');
-        });
-        return;
-      }
+      if (_modRoute(sigId, 'status', newStatus)) return;
       const tpSlStatuses = ['TP1 HIT','TP2 HIT','TP3 HIT','HIT TP','SL HIT','HIT SL'];
       if (tpSlStatuses.includes(newStatus)) s.result = newStatus;
       else if (newStatus === 'ACTIVE') s.result = '';
@@ -4560,6 +4553,7 @@
       toast(`${alertMsg}`, 'success');
     }
     function toggleSignalExec(sigId) {
+      if (_modRoute(sigId, 'exec')) return;
       const s = state.signals.find(x => x.id === sigId); if (!s) return;
       s.execType = s.execType === 'CONFIRM' ? 'CURRENT' : 'CONFIRM';
       const label = s.execType === 'CURRENT' ? 'Enter on Current Price' : 'Wait for Confirmation';
@@ -4651,6 +4645,7 @@
       toast('Trade signal published!', 'success');
     }
     function setSignalPips(id, val) {
+      if (_modRoute(id, 'pips', val)) return;
       if (currentUser()?.role !== 'admin') return;
       const s = state.signals.find(x => x.id === id);
       if (!s) return;
@@ -4660,7 +4655,24 @@
       renderSignals();
       toast(`Updated pips for ${s.pair}: ${s.pips > 0 ? '+' : ''}${s.pips}`, 'info');
     }
+    // moderator actions go through the server (admin continues locally)
+    function _modRoute(id, action, val) {
+      const me = currentUser();
+      if (me?.role === 'admin') return false;
+      if (!me?.canSignal) return true;
+      const run = async () => {
+        const { error } = await sb.rpc('mod_signal_action', { sig_id: id, action, val: String(val ?? '') });
+        if (error) return toast('Update failed: ' + error.message, 'error');
+        const { data } = await sb.from('app_state').select('data').eq('id', 'ctfx_main').maybeSingle();
+        if (data?.data) _applyIncomingCloudData(await _withVip(data.data));
+        toast('Signal updated.', 'success');
+      };
+      if (action === 'delete') showActionModal({ title: 'Delete this signal?', desc: 'This cannot be undone.', confirmText: 'Delete', onConfirm: run });
+      else run();
+      return true;
+    }
     function activateSignal(id) {
+      if (_modRoute(id, 'activate')) return;
       const x = state.signals.find(v => v.id === id);
       if (!x || currentUser()?.role !== 'admin') return;
       x.execType = 'MARKET';
@@ -4756,8 +4768,7 @@
               <button onclick="copySignalLevels('${esc(s.id)}')" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/10 text-zinc-300 text-[9px] font-bold btn-press">Copy Levels</button>
               <span class="text-[9px] text-zinc-400 font-semibold">${Number(s.pips) ? `${Number(s.pips) > 0 ? '+' : ''}${Number(s.pips)} pips • ` : ''}${esc(s.time || 'Educational')}</span>
             </div>
-            ${!isAdmin && u?.canSignal && s.status !== 'CLOSED' ? `<div class="flex flex-wrap gap-1">${['TP1 HIT','TP2 HIT','TP3 HIT','SL HIT'].map(st => `<button type="button" onclick="updateSignalStatus('${esc(s.id)}','${st}')" class="px-2 py-1 rounded text-[10px] font-bold btn-press" style="background:${st[0] === 'S' ? '#dc2626' : '#16a34a'};color:#fff">${st}</button>`).join('')}</div>` : ''}
-            ${isAdmin ? `
+            ${isAdmin || u?.canSignal ? `
               <div class="pt-1.5 border-t border-white/10 flex flex-wrap gap-1">
                 <button onclick="updateSignalStatus('${esc(s.id)}','ACTIVE')" class="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200 text-[9px] font-bold btn-press">ACTIVE</button>
                 <button onclick="updateSignalStatus('${esc(s.id)}','INACTIVE')" class="px-1.5 py-0.5 rounded bg-zinc-700/50 text-zinc-300 text-[9px] font-bold btn-press">INACTIVE</button>
