@@ -1134,6 +1134,8 @@
   <div id="theme-wave"></div>
 
   <!-- ANIMATED STARTUP SPLASH SCREEN (CLEAN INSTITUTIONAL REVEAL) -->
+  <script>try{if(sessionStorage.getItem("ctfx_booted"))document.documentElement.classList.add("no-intro");sessionStorage.setItem("ctfx_booted","1")}catch(e){}</script>
+  <style>.no-intro #splash-screen{display:none!important}body{overscroll-behavior-y:contain}html{overscroll-behavior-y:contain}@keyframes ctfxspin{to{transform:rotate(360deg)}}</style>
   <div id="splash-screen" role="status" aria-label="Loading CTFX">
     <div class="splash-grid"></div>
     <div class="relative z-10 flex flex-col items-center gap-5 text-center px-6">
@@ -3292,7 +3294,7 @@
     let actionModalCallback = null;
 
     const SHARED_STATE_KEYS = [
-      'signals', 'dailyAnalysis', 'ads', 'vipOffer', 'broadcast',
+      'signals', 'dailyAnalysis', 'ads', 'vipOffer', 'broadcast', 'broadcastAt',
       'menuLocks', 'vipLocks', 'freeAccess', 'appMeta', 'challenges',
       'customCourses', 'books', 'brokers', 'founder', 'supportContact',
       'manualEvents', 'customMenus', 'appLaunch', 'vipPromoReminder',
@@ -3389,9 +3391,9 @@
             _alertUser('SIGNAL', `New ${fresh[0].pair} ${fresh[0].dir} Signal`, 'Open VIP Signals for Entry, SL and TP.');
           }
         }
-        const bc = String(state.broadcast || ''), lastBc = localStorage.getItem('ctfx_seen_bc');
-        try { localStorage.setItem('ctfx_seen_bc', bc); } catch (e) {}
-        if (me && me.role !== 'admin' && bc && lastBc !== null && bc !== lastBc) {
+        const bc = String(state.broadcast || ''), stamp = bc + '|' + (state.broadcastAt || ''), lastBc = localStorage.getItem('ctfx_seen_bc');
+        try { localStorage.setItem('ctfx_seen_bc', stamp); } catch (e) {}
+        if (me && me.role !== 'admin' && bc && lastBc !== null && stamp !== lastBc) {
           if (/^SIGNAL ALERT/.test(bc)) {
             if (/TP\s?\d? ?HIT|HIT TP/i.test(bc)) _alertUser('TP', '🎯 Take Profit Hit!', bc.replace('SIGNAL ALERT: ', ''));
           } else {
@@ -4649,6 +4651,12 @@
       renderSignals();
       toast(`Updated pips for ${s.pair}: ${s.pips > 0 ? '+' : ''}${s.pips}`, 'info');
     }
+    function activateSignal(id) {
+      const x = state.signals.find(v => v.id === id);
+      if (!x || currentUser()?.role !== 'admin') return;
+      x.execType = 'MARKET';
+      saveState(); renderSignals(); toast('Signal is now ACTIVE.', 'success');
+    }
     function renderSignals() {
       const u = currentUser(), isAdmin = u && u.role === 'admin', vip = hasVIPAccess();
       const postBtn = document.getElementById('sig-post-toggle-btn');
@@ -4697,6 +4705,19 @@
 
       const card = (s, idx) => {
         const isBuy = s.dir === 'BUY';
+        const res = String(s.result || s.status || '');
+        const tpNo = /TP3/.test(res) ? 3 : /TP2/.test(res) ? 2 : /TP1|HIT TP/.test(res) ? 1 : 0;
+        const slHit = /SL/.test(res);
+        const waiting = s.status === 'ACTIVE' && s.execType === 'CONFIRM';
+        const lvl = (label, val, color, hit) => `<div class="p-1.5 rounded-lg" style="border:1.5px solid ${color};background:${hit ? color : color + '22'}"><div class="text-[8px] font-bold" style="color:${hit ? '#fff' : color}">${label}${hit ? ' ✓' : ''}</div><div class="font-bold" style="color:${hit ? '#fff' : 'inherit'}">${esc(val)}</div></div>`;
+        const pill = st => {
+          const [bg, text] = waiting && st === 'ACTIVE' ? ['#f59e0b', '⏳ WAITING']
+            : st === 'ACTIVE' ? ['#2563eb', '● ACTIVE']
+            : /TP/.test(st) ? ['#16a34a', '✓ ' + st]
+            : /SL/.test(st) ? ['#dc2626', '✕ ' + st]
+            : ['#52525b', st];
+          return `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold keep-white" style="background:${bg};color:#fff">${esc(text)}</span>`;
+        };
         const stripe = isBuy ? 'border-l-4 border-l-zinc-200' : 'border-l-4 border-l-zinc-500';
         const execLabel = s.execType === 'CONFIRM' ? 'WAIT FOR CONFIRMATION' : 'ENTER ON CURRENT PRICE';
         return `
@@ -4708,17 +4729,17 @@
             </div>
             <div class="flex items-center gap-1 flex-wrap">
               <span class="px-1.5 py-0.5 rounded text-[8px] font-bold bg-white/10 text-zinc-200">${execLabel}</span>
-              ${s.status === 'CLOSED' && s.result ? `<span class="px-1.5 py-0.5 rounded text-[8px] font-bold ${badgeColor(s.result)}">${esc(s.result)}</span>` : ''}
-              <span class="px-1.5 py-0.5 rounded text-[8px] font-bold ${badgeColor(s.status)}">${esc(s.status)}</span>
+              ${s.status === 'CLOSED' && s.result ? `${pill(s.result)}` : ''}
+              ${pill(s.status)}
             </div>
           </div>
           ${vip ? `
             <div class="grid grid-cols-5 gap-1 text-center text-[10px]">
-              <div class="p-1.5 rounded-lg bg-zinc-950"><div class="text-[8px] text-zinc-400">ENTRY</div><div class="font-bold text-white">${esc(s.entry)}</div></div>
-              <div class="p-1.5 rounded-lg bg-zinc-950"><div class="text-[8px] text-zinc-300">SL</div><div class="font-bold text-zinc-300">${esc(s.sl)}</div></div>
-              <div class="p-1.5 rounded-lg bg-zinc-950"><div class="text-[8px] text-zinc-200">TP1</div><div class="font-bold text-zinc-200">${esc(s.tp1||'-')}</div></div>
-              <div class="p-1.5 rounded-lg bg-zinc-950"><div class="text-[8px] text-zinc-200">TP2</div><div class="font-bold text-zinc-200">${esc(s.tp2||'-')}</div></div>
-              <div class="p-1.5 rounded-lg bg-zinc-950"><div class="text-[8px] text-zinc-200">TP3</div><div class="font-bold text-zinc-200">${esc(s.tp3||'-')}</div></div>
+              ${lvl('ENTRY', s.entry, '#3b82f6', false)}
+              ${lvl('SL', s.sl, '#ef4444', slHit)}
+              ${lvl('TP1', s.tp1 || '-', '#22c55e', tpNo >= 1)}
+              ${lvl('TP2', s.tp2 || '-', '#22c55e', tpNo >= 2)}
+              ${lvl('TP3', s.tp3 || '-', '#22c55e', tpNo >= 3)}
             </div>
             ${s.note ? `<div class="text-[10px] text-zinc-300 bg-zinc-950/60 px-2.5 py-1.5 rounded-lg">${esc(s.note)}</div>` : ''}
             ${s.img ? `<img src="${esc(s.img)}" alt="Signal chart" class="w-full max-h-44 object-cover rounded-xl border border-white/10" />` : ''}
@@ -4732,6 +4753,7 @@
                 <button onclick="updateSignalStatus('${esc(s.id)}','INACTIVE')" class="px-1.5 py-0.5 rounded bg-zinc-700/50 text-zinc-300 text-[9px] font-bold btn-press">INACTIVE</button>
                 <button onclick="toggleSignalExec('${esc(s.id)}')" class="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200 text-[9px] font-bold btn-press">${s.execType==='CONFIRM'?'Enter Now':'Wait Confirm'}</button>
                 <input type="number" step="0.1" value="${Number(s.pips) || ''}" onchange="setSignalPips('${esc(s.id)}', this.value)" placeholder="Pips" title="Profit/Loss pips" class="w-16 px-1.5 py-0.5 rounded bg-zinc-950 border border-white/10 text-[9px] text-white" />
+                ${waiting ? `<button onclick="activateSignal('${esc(s.id)}')" class="px-1.5 py-0.5 rounded text-[9px] font-bold btn-press" style="background:#2563eb;color:#fff">Activate</button>` : ''}
                 <button onclick="updateSignalStatus('${esc(s.id)}','TP1 HIT')" class="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200 text-[9px] font-bold btn-press">TP1</button>
                 <button onclick="updateSignalStatus('${esc(s.id)}','TP2 HIT')" class="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200 text-[9px] font-bold btn-press">TP2</button>
                 <button onclick="updateSignalStatus('${esc(s.id)}','TP3 HIT')" class="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200 text-[9px] font-bold btn-press">TP3</button>
@@ -5787,7 +5809,7 @@
     // ==================== ADMIN FUNCTIONS ====================
     function renderAdminAll() { renderAdminPassRequests(); loadAdminDiscountForm(); renderAdminUsers(); renderAdminLocks(); updateCooldownUI(); renderAdminBrokers(); renderAdminChallenges(); renderAdminEvents(); renderAdminCustomMenus(); renderAdminCourses(); renderAdminBooks(); loadFounderForm(); renderAppMetaUI(); renderFreeAccessUI(); renderAppLaunch(); renderSupportContactUI(); renderGoldPressure(); renderAdminAds(); }
     function saveBroadcast() {
-      state.broadcast = document.getElementById('adm-bc').value.trim();
+      state.broadcast = document.getElementById('adm-bc').value.trim(); state.broadcastAt = Date.now();
       saveState();
       document.getElementById('broadcast-text').textContent = state.broadcast;
       document.getElementById('broadcast-bar').classList.toggle('hidden', !state.broadcast);
@@ -6898,7 +6920,7 @@
       const body = document.getElementById('ann-inp-body').value.trim();
       const level = document.getElementById('ann-inp-level').value;
       const vib = !!document.getElementById('ann-inp-vib')?.checked;
-      state.broadcast = `${level}: ${title} — ${body}`;
+      state.broadcast = `${level}: ${title} — ${body}`; state.broadcastAt = Date.now();
       state.community.push({ id: 'c-' + Date.now(), userId: 'bot', name: 'CTFX Announcement', role: 'BOT', text: `[${level}] ${title}: ${body}`, ts: Date.now() });
       saveState();
       const bt = document.getElementById('broadcast-text'), bb = document.getElementById('broadcast-bar');
@@ -7461,6 +7483,48 @@
       ib.classList.remove('hidden');
     }
   }
+</script>
+<div id="ptr" style="display:none;position:fixed;top:14px;left:50%;margin-left:-18px;width:36px;height:36px;border-radius:50%;background:#27272a;z-index:3000;align-items:center;justify-content:center">
+  <div style="width:20px;height:20px;border-radius:50%;border:3px solid #fff;border-top-color:transparent;animation:ctfxspin .7s linear infinite"></div>
+</div>
+<div id="offline-screen" style="display:none;position:fixed;inset:0;z-index:4000;background:#09090b;color:#fff;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px">
+  <div style="font-size:44px">📡</div>
+  <b style="font-size:18px">No Internet Connection</b>
+  <div style="font-size:13px;color:#a1a1aa">Please check your mobile data or Wi-Fi.</div>
+  <button type="button" onclick="location.reload()" style="padding:10px 22px;border-radius:12px;background:#fff;color:#000;font-weight:700">Retry</button>
+</div>
+<script>
+  (function () {
+    var off = document.getElementById('offline-screen');
+    function net() { off.style.display = navigator.onLine ? 'none' : 'flex'; }
+    addEventListener('online', net); addEventListener('offline', net); net();
+
+    // pull down to refresh data without restarting the app
+    var spin = document.getElementById('ptr'), y0 = null, pull = 0, busy = false;
+    function atTop(el) {
+      for (; el && el !== document.body; el = el.parentElement) if (el.scrollTop > 0) return false;
+      return (window.scrollY || document.documentElement.scrollTop || 0) <= 0;
+    }
+    addEventListener('touchstart', function (e) { pull = 0; y0 = !busy && atTop(e.target) ? e.touches[0].clientY : null; }, { passive: true });
+    addEventListener('touchmove', function (e) {
+      if (y0 === null) return;
+      pull = e.touches[0].clientY - y0;
+      spin.style.display = pull > 60 ? 'flex' : 'none';
+    }, { passive: true });
+    addEventListener('touchend', async function () {
+      if (y0 === null || pull < 110) { if (!busy) spin.style.display = 'none'; y0 = null; return; }
+      y0 = null; busy = true; spin.style.display = 'flex';
+      try {
+        if (!navigator.onLine) net();
+        else if (typeof sb !== 'undefined' && sb) {
+          var r = await sb.from('app_state').select('data').eq('id', 'ctfx_main').maybeSingle();
+          if (r.data && r.data.data) _applyIncomingCloudData(await _withVip(r.data.data));
+          if (currentUser()) await Promise.all([_loadChat(), _syncTickets(), _checkMyProfile(), _loadAllProfiles()]);
+        }
+      } catch (e) {}
+      setTimeout(function () { spin.style.display = 'none'; busy = false; }, 500);
+    });
+  })();
 </script>
 </body>
 </html>
