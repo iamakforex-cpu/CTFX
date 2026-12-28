@@ -7387,7 +7387,12 @@
       runSplashSequence();
       if (sb) {
         try {
-          const { data } = await sb.auth.getSession();
+          const { data, error } = await sb.auth.getSession();
+          if (!error && !data?.session && navigator.onLine && state.sessionUserId) {
+            state.sessionUserId = null; saveState();
+            toast('Your session expired. Please sign in again.', 'info');
+            return;
+          }
           if (data?.session?.user) {
             const u = await _syncProfileFromSupabase(data.session.user);
             if (u && !u.banned) { enterApp(); return; }
