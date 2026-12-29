@@ -3321,7 +3321,7 @@
       let changed = false;
       [...(state.signals || []), ...(state.dailyAnalysis || [])].forEach(x => {
         const ts = x.ts || Number((String(x.id).match(/\d{13}/) || [])[0]);
-        if (x.img && ts && ts < limit) { x.img = ''; changed = true; }
+        if (/^data:|\/storage\/v1\//.test(x.img || '') && ts && ts < limit) { x.img = ''; changed = true; }
       });
       return changed;
     }
@@ -3414,7 +3414,7 @@
         if (me) {
           let seen = [];
           try { seen = JSON.parse(localStorage.getItem('ctfx_seen_signals') || '[]'); } catch (e) {}
-          const fresh = (state.signals || []).filter(x => !seen.includes(x.id) && Date.now() - (x.ts || 0) < 15 * 60000);
+          const fresh = (state.signals || []).filter(x => !seen.includes(x.id) && Date.now() - (x.ts || Number((String(x.id).match(/\d{13}/) || [])[0]) || 0) < 15 * 60000);
           try { localStorage.setItem('ctfx_seen_signals', JSON.stringify((state.signals || []).map(x => x.id).concat(seen).slice(0, 300))); } catch (e) {}
           if (fresh.length && me.role !== 'admin' && fresh[0].by !== me.id && hasVIPAccess()) {
             _alertUser('SIGNAL', `New ${fresh[0].pair} ${fresh[0].dir} Signal`, 'Open VIP Signals for Entry, SL and TP.');
@@ -3427,6 +3427,11 @@
           const post = old && all.find(x => !old.includes(x.id) && Date.now() - (x.ts || 0) < 6 * 3600000);
           try { localStorage.setItem('ctfx_seen_analysis', JSON.stringify(all.map(x => x.id).concat(old || []).slice(0, 200))); } catch (e) {}
           if (post && me.role !== 'admin') _alertUser('ANALYSIS', `📊 New ${post.pair} Analysis`, post.title || 'Open Daily Analysis to view it.');
+        }
+        const freeTill = state.freeAccess?.active ? Number(state.freeAccess.expiresAt || 0) : 0;
+        if (me && me.role !== 'admin' && freeTill > Date.now() && localStorage.getItem('ctfx_seen_freeday') !== String(freeTill)) {
+          localStorage.setItem('ctfx_seen_freeday', String(freeTill));
+          _alertUser('ADMIN', '🎁 Free VIP Day is live!', 'All VIP features are unlocked for 24 hours.');
         }
         const bc = String(state.broadcast || ''), stamp = bc + '|' + (state.broadcastAt || ''), lastBc = localStorage.getItem('ctfx_seen_bc');
         try { localStorage.setItem('ctfx_seen_bc', stamp); } catch (e) {}
