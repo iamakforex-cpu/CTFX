@@ -3590,7 +3590,7 @@
 
     // Solve hote hi ticket ki photos delete
     function _stripSolvedPhotos(t) {
-      if (t.status === 'CLOSED' || t.status === 'AWAITING_FEEDBACK') (t.messages || []).forEach(m => { if (m.img) m.img = ''; });
+      if (t.status === 'CLOSED') (t.messages || []).forEach(m => { if (m.img) m.img = ''; });
       return t;
     }
 
@@ -3722,13 +3722,13 @@
     }
 
     function _chatFromRow(r) {
-      return { id: r.id, userId: r.role === 'BOT' ? 'bot' : r.user_id, name: r.name, role: r.role, text: r.body, ts: Number(r.ts) };
+      return { id: r.id, userId: r.role === 'BOT' ? 'bot' : r.user_id, name: r.name, role: r.role, text: r.body, ts: Number(r.ts), hasImg: !!r.has_img };
     }
 
     async function _loadChat() {
       const oldest = Date.now() - 7 * 86400000;
       if (currentUser()?.role === 'admin') sb.from('chat_messages').delete().lt('ts', oldest).then(() => {});
-      const { data, error } = await sb.from('chat_messages').select('*').gte('ts', oldest).order('ts', { ascending: false }).limit(100);
+      const { data, error } = await sb.from('chat_messages').select('id,user_id,name,role,body,ts,has_img').gte('ts', oldest).order('ts', { ascending: false }).limit(100);
       if (error) return toast('Chat load failed: ' + error.message, 'error');
       const fresh = _chatLoaded ? data.filter(r => !_chatKnown.has(r.id) && r.user_id !== currentUser()?.id && r.role !== 'BOT') : [];
       _chatLoaded = true;
@@ -5672,17 +5672,13 @@
         const badge = m.sender === 'MOD'
           ? '<span class="px-1 py-0.5 rounded text-[8px] font-bold bg-white/10 text-zinc-300">MOD</span>'
           : (m.sender === 'admin' ? '<span class="px-1 py-0.5 rounded text-[8px] font-bold bg-white/10 text-zinc-300">ADMIN</span>' : '');
-        return `<div class="flex ${isStaffMsg ? 'justify-start' : 'justify-end'}">
-          <div class="max-w-[85%] px-3 py-2 rounded-2xl border text-xs ${isStaffMsg ? 'bg-zinc-950 border-white/15' : 'bg-white/10 border-white/15'}">
-            <div class="flex items-center gap-1.5 justify-between">
-              <div class="flex items-center gap-1.5"><span class="font-bold text-white text-[10px]">${esc(m.name)}</span>${badge}</div>
-              <span class="text-[8px] text-zinc-500">${fmtTime(m.ts)}</span>
-            </div>
-            <div class="text-zinc-200 mt-0.5 leading-snug">${esc(m.text)}</div>
-            ${m.img?`<img src="${esc(m.img)}" alt="Attachment" class="mt-2 max-h-36 rounded-lg border border-white/10"/>`:''}
-            ${staff ? `<div class="mt-1 pt-1 border-t border-white/5 text-right"><button type="button" onclick="deleteSupportMsg('${esc(m.id)}')" class="text-[9px] font-bold text-zinc-400 hover:text-zinc-300">Delete</button></div>` : ''}
-          </div>
-        </div>`;
+        const mine = isStaffMsg === staff;
+        return `<div class="ig-row ${mine ? 'mine' : ''}"><div class="ig-col">
+          <div class="ig-meta">${esc(m.name)} ${badge} · ${fmtTime(m.ts)}</div>
+          ${m.text?`<div class="ig-bubble">${esc(m.text)}</div>`:''}
+          ${m.img?`<img src="${esc(m.img)}" data-zoom="save" alt="Attachment" class="ig-img"/>`:''}
+          ${staff ? `<div class="ig-acts"><button type="button" onclick="deleteSupportMsg('${esc(m.id)}')">Delete</button></div>` : ''}
+        </div></div>`;
       }).join('');
       scrollToBottom('support-box');
 
@@ -5725,7 +5721,7 @@
     async function sendSupportMsg(e) {
       e.preventDefault(); const u = currentUser(); const inp = document.getElementById('sup-input'); const f = document.getElementById('sup-img').files[0];
       if (!f && !inp.value.trim()) return;
-      const img = f ? await compressImage(f, 700, 0.72) : '';
+      const img = f ? await compressImage(f, 1100, 0.8) : '';
       let t = getActiveTicket();
       if (!t || t.status === 'CLOSED') {
         t = createSupportTicket('Support Request', inp.value.trim() || 'Attachment');
@@ -7656,6 +7652,234 @@
     view.addEventListener('touchmove', function (e) { e.stopPropagation(); if (e.touches.length === 2 && start) { e.preventDefault(); set(from * dist(e) / start); } }, { passive: false });
     view.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   })();
+</script>
+<style>
+  body.ctfx-full{overflow:hidden}
+  .ig-page{position:fixed!important;left:0;right:0;top:0;height:var(--vvh,100dvh);z-index:45;margin:0!important;display:flex;flex-direction:column;background:#000;color:#fafafa;animation:none!important;transform:none!important;overscroll-behavior:contain;
+    --in:#262626;--mine:#fafafa;--mineT:#09090b;--line:#262626}
+  .light .ig-page{background:#fff;color:#09090b;--in:#efefef;--mine:#18181b;--mineT:#fff;--line:#e4e4e7}
+  .ig-page.hidden{display:none!important}
+  .ig-page>*{margin-top:0!important;margin-bottom:0!important;flex:none}
+  .ig-top{display:flex;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 12px 10px;border-bottom:1px solid var(--line)}
+  .ig-back{font-size:22px;width:34px;height:34px}
+  .ig-title{flex:1;min-width:0;font-size:15px;font-weight:800}
+  .ig-av{width:28px;height:28px;border-radius:50%;background:var(--in);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;flex:none}
+  .ig-msgs{flex:1 1 0!important;min-height:0;height:auto!important;max-height:none!important;overflow-y:auto;border:0!important;border-radius:0!important;background:transparent!important;padding:12px!important;overscroll-behavior:contain}
+  .ig-row{display:flex;gap:8px;align-items:flex-end;margin-top:10px}
+  .ig-row.mine{justify-content:flex-end}
+  .ig-col{max-width:78%;display:flex;flex-direction:column;align-items:flex-start}
+  .mine .ig-col{align-items:flex-end}
+  .ig-meta{font-size:10px;opacity:.6;margin:0 8px 3px}
+  .ig-bubble{background:var(--in);color:inherit;border-radius:20px;padding:9px 13px;font-size:14px;line-height:1.35;overflow-wrap:anywhere;white-space:pre-wrap}
+  .mine .ig-bubble{background:var(--mine);color:var(--mineT)}
+  .ig-bubble a{text-decoration:underline;font-weight:700}
+  .ig-img{width:230px;max-width:100%;border-radius:18px;margin-top:4px;display:block;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+  .ig-acts{display:flex;gap:10px;font-size:10px;font-weight:700;opacity:.55;margin:3px 8px 0}
+  .ig-page form[id$="-form"]{display:flex;gap:8px;align-items:center;padding:8px 10px calc(env(safe-area-inset-bottom,0px) + 10px);border-top:1px solid var(--line)}
+  .ig-page form[id$="-form"].hidden{display:none}
+  .ig-page form input:not([type=file]){border-radius:999px!important;font-size:14px!important;min-width:0}
+  #view-support .ig-scroll{flex:1 1 0;min-height:0;overflow-y:auto;padding:10px}
+  #view-support .ig-scroll>*{margin-bottom:10px}
+  #view-support #sup-queue-list{max-height:none}
+  #view-support:not(.sup-thread)>:not(.ig-top):not(.ig-scroll){display:none!important}
+  #view-support.sup-thread>.ig-scroll{display:none}
+  #view-support.sup-thread>#sup-active-header,#view-support.sup-thread>#support-staff-bar:not(.hidden),#view-support.sup-thread>#support-admin-vip-bar:not(.hidden){margin:6px 8px 0!important}
+  #view-support #sup-feedback-card{margin:6px 8px!important;max-height:40%;overflow:auto}
+  #zoom-save{display:none;position:fixed;bottom:24px;left:50%;transform:translateX(-50%);padding:12px 22px;border-radius:999px;background:#fff;color:#000;font-weight:800;font-size:14px}
+</style>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var back = '<button type="button" class="ig-back btn-press" aria-label="Back">‹</button>';
+
+  // ---- full page layout ----
+  var com = $('view-community'), sup = $('view-support');
+  var ch = com.firstElementChild; ch.className = 'ig-top';
+  ch.insertAdjacentHTML('afterbegin', back);
+  ch.querySelector('h1').className = 'ig-title';
+  ch.querySelector('h1').textContent = 'CTFX Community';
+  ch.querySelector('.ig-back').onclick = function () { navTo('home'); };
+  $('comm-box').className = 'ig-msgs';
+  $('support-box').className = 'ig-msgs';
+  var sh = sup.firstElementChild; sh.className = 'ig-top';
+  sh.insertAdjacentHTML('afterbegin', back);
+  sh.children[1].className = 'ig-title';
+  var list = document.createElement('div'); list.className = 'ig-scroll';
+  list.append($('sup-staff-queue-wrap'), $('bot-menu').parentElement, $('sup-user-bar'), $('sup-contact-bar'));
+  list.insertAdjacentHTML('beforeend', '<button type="button" id="sup-new" class="w-full py-3 rounded-full bg-zinc-200 text-zinc-950 text-xs font-bold btn-press">✉️ Write a message</button>');
+  sh.after(list);
+  function thread(on) { sup.classList.toggle('sup-thread', on); if (on) scrollToBottom('support-box'); }
+  $('sup-new').onclick = function () { thread(true); };
+  sh.querySelector('.ig-back').onclick = function () { if (sup.classList.contains('sup-thread')) thread(false); else navTo('home'); };
+  [com, sup].forEach(function (s) {
+    s.classList.add('ig-page');
+    s.addEventListener('touchstart', function (e) { e.stopPropagation(); }, { passive: true });
+    new MutationObserver(function () {
+      document.body.classList.toggle('ctfx-full', !com.classList.contains('hidden') || !sup.classList.contains('hidden'));
+    }).observe(s, { attributes: true, attributeFilter: ['class'] });
+  });
+  function vvh() { if (window.visualViewport) document.documentElement.style.setProperty('--vvh', visualViewport.height + 'px'); }
+  if (window.visualViewport) { visualViewport.addEventListener('resize', vvh); vvh(); }
+  var nav0 = window.navTo;
+  window.navTo = function (v) { if (v === 'support') thread(false); return nav0.apply(this, arguments); };
+  ['selectSupportTicket', 'createSupportTicket', 'openDirectSupportChat'].forEach(function (n) {
+    var f = window[n];
+    window[n] = function () { var r = f.apply(this, arguments); thread(true); return r; };
+  });
+
+  // ---- community chat: bubbles, admin-only photo and link ----
+  var imgs = new Map(), asked = new Set(), HAS_LINK = /(https?:\/\/|www\.)/i;
+  function isAdmin() { var u = currentUser(); return !!u && u.role === 'admin'; }
+  function linkify(t) {
+    return esc(t).replace(/(https?:\/\/[^\s<]+|www\.[^\s<]+)/gi, function (u) {
+      return '<a target="_blank" rel="noopener" href="' + (/^www/i.test(u) ? 'https://' : '') + u + '">' + u + '</a>';
+    });
+  }
+  function fetchImgs() {
+    var need = (state.community || []).filter(function (m) { return m.hasImg && !imgs.has(m.id) && !asked.has(m.id); }).map(function (m) { return m.id; });
+    if (!need.length || !sb) return;
+    need.forEach(function (i) { asked.add(i); });
+    sb.from('chat_messages').select('id,img').in('id', need).then(function (r) {
+      if (r.error) { need.forEach(function (i) { asked.delete(i); }); return; }
+      r.data.forEach(function (x) { imgs.set(x.id, x.img); });
+      window.renderCommunity();
+    });
+  }
+  window.renderCommunity = function () {
+    updateCooldownUI();
+    var me = currentUser(), mod = canModerateChat(me), banned = me && me.chatBanned && me.role !== 'admin';
+    $('comm-banned-banner').classList.toggle('hidden', !banned);
+    $('comm-form').classList.toggle('hidden', !!banned);
+    $('comm-photo-btn').style.display = isAdmin() ? '' : 'none';
+    var box = $('comm-box'), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+    var week = Date.now() - 7 * 86400000;
+    var msgs = (state.community || []).filter(function (m) { return m.ts >= week; });
+    box.innerHTML = msgs.length ? msgs.map(function (m) {
+      var mine = me && (m.userId ? m.userId === me.id : m.name === me.name), bot = m.role === 'BOT';
+      var a = (state.users || []).find(function (x) { return m.userId ? x.id === m.userId : x.name === m.name; });
+      var badge = bot ? 'BOT' : (m.role === 'admin' || (a && a.role === 'admin') ? 'ADMIN' : (a && a.isMod ? 'MOD' : m.role));
+      var other = mod && !bot && a && a.role !== 'admin';
+      var act = function (fn, id, label) { return '<button type="button" onclick="' + fn + '(\'' + esc(id) + '\')">' + label + '</button>'; };
+      var pic = imgs.get(m.id);
+      return '<div class="ig-row' + (mine ? ' mine' : '') + '">' + (mine ? '' : '<span class="ig-av">' + esc((m.name || '?').charAt(0).toUpperCase()) + '</span>') +
+        '<div class="ig-col"><div class="ig-meta">' + esc(m.name) + ' · ' + esc(badge) + ' · ' + fmtTime(m.ts) + '</div>' +
+        (m.text ? '<div class="ig-bubble">' + (badge === 'ADMIN' ? linkify(m.text) : esc(m.text)) + '</div>' : '') +
+        (pic ? '<img class="ig-img" data-zoom="nosave" draggable="false" alt="Photo" src="' + esc(pic) + '">' : '') +
+        (mod && !bot ? '<div class="ig-acts">' + act('deleteCommunityMsg', m.id, 'Delete') +
+          (other ? act('toggleChatBan', a.id, a.chatBanned ? 'Unban' : 'Ban') : '') +
+          (other && me.role === 'admin' ? act('toggleModerator', a.id, a.isMod ? 'Remove Mod' : 'Make Mod') : '') + '</div>' : '') +
+        '</div></div>';
+    }).join('') : '<div class="text-center text-xs text-zinc-500 py-10">No messages yet. Start the conversation!</div>';
+    if (stick) box.scrollTop = box.scrollHeight;
+    fetchImgs();
+  };
+  $('comm-form').insertAdjacentHTML('afterbegin', '<label id="comm-photo-btn" class="ig-av btn-press" style="width:40px;height:40px;cursor:pointer;font-size:18px">📷<input id="comm-photo" type="file" accept="image/*" class="hidden"></label>');
+  $('comm-photo').onchange = async function () {
+    var f = this.files[0]; this.value = '';
+    if (!f || !isAdmin() || !sb) return;
+    toast('Sending photo…', 'info');
+    var u = currentUser(), img = await compressImage(f, 1000, 0.75), body = $('comm-input').value.trim();
+    var r = await sb.from('chat_messages').insert({ id: 'c-' + Date.now(), user_id: u.id, name: u.name, role: u.role, body: body, ts: Date.now(), img: img });
+    if (r.error) return toast('Photo failed: ' + r.error.message, 'error');
+    $('comm-input').value = ''; _loadChat();
+  };
+  var send0 = window.sendCommunityMsg;
+  window.sendCommunityMsg = function (e) {
+    if (!isAdmin() && HAS_LINK.test($('comm-input').value)) { e.preventDefault(); return toast('Only Admin can share links.', 'error'); }
+    return send0.apply(this, arguments);
+  };
+
+  // ---- photo viewer: save allowed only for Support Desk photos ----
+  var view = $('zoom-view'), big = $('zoom-img');
+  view.insertAdjacentHTML('beforeend', '<button type="button" id="zoom-save">⬇ Save Photo</button>');
+  big.style.webkitTouchCallout = 'none'; big.draggable = false;
+  function open(src, canSave) { big.src = src; big.style.width = '100%'; view.style.display = 'block'; $('zoom-save').style.display = canSave ? 'block' : 'none'; }
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (t.tagName !== 'IMG' || t.id === 'zoom-img') return;
+    if (t.dataset.zoom) { e.stopPropagation(); open(t.src, t.dataset.zoom === 'save'); }
+    else $('zoom-save').style.display = 'none';
+  }, true);
+  document.addEventListener('contextmenu', function (e) { if (e.target.dataset && e.target.dataset.zoom === 'nosave') e.preventDefault(); });
+  window.ctfxSaveFile = function (dataUrl, name) {
+    var mime = dataUrl.slice(5, dataUrl.indexOf(';'));
+    if (window.CTFX && window.CTFX.saveFile) return window.CTFX.saveFile(dataUrl.split(',')[1], name, mime);
+    if (/CTFXApp/.test(navigator.userAgent)) return toast('Please update the app to save files.', 'error');
+    var a = document.createElement('a'); a.href = dataUrl; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    toast('Saved to Downloads.', 'success');
+  };
+  function toData(blob) { return new Promise(function (ok) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.readAsDataURL(blob); }); }
+  $('zoom-save').onclick = async function () {
+    try {
+      var d = big.src.startsWith('data:') ? big.src : await toData(await (await fetch(big.src)).blob());
+      ctfxSaveFile(d, 'CTFX-' + Date.now() + '.jpg');
+    } catch (e) { toast('Could not save photo.', 'error'); }
+  };
+
+  // ---- VIP days left, 3 day reminder, referral, backup ----
+  var card = 'surface-card rounded-2xl bg-zinc-900 border border-white/10 p-3.5 space-y-2';
+  $('view-home').insertAdjacentHTML('afterbegin', '<button type="button" id="vip-left-home" class="hidden w-full text-left text-xs font-bold text-white ' + card + '"></button>');
+  $('vip-left-home').onclick = function () { navTo('vip'); };
+  $('view-profile').insertAdjacentHTML('beforeend', '<div class="' + card + '"><div id="vip-left-pf" class="text-xs font-bold text-white"></div>' +
+    '<div class="text-xs font-bold text-white">Refer a friend</div><p class="text-[11px] text-zinc-400">When your friend becomes VIP (paid or IB), you get 7 VIP days free.</p>' +
+    '<div class="text-xs text-zinc-200">Your code: <b id="ref-code"></b></div><div id="ref-count" class="text-[11px] text-zinc-400"></div>' +
+    '<button type="button" id="ref-share" class="w-full py-2 rounded-xl bg-zinc-200 text-zinc-950 text-xs font-bold btn-press">Copy invite link</button>' +
+    '<div class="flex gap-2"><input id="ref-input" placeholder="Have a friend\'s code?" class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-zinc-950 border border-white/10 text-xs text-white"><button type="button" id="ref-apply" class="px-3 rounded-xl bg-zinc-800 text-xs font-bold text-zinc-200 btn-press">Apply</button></div></div>');
+  $('view-admin').insertAdjacentHTML('beforeend', '<div class="' + card + '"><div class="text-xs font-bold text-white">Backup</div><p class="text-[11px] text-zinc-400">Downloads users, signals, tickets and chat. The file has private data, keep it safe.</p><button type="button" id="backup-btn" class="w-full py-2 rounded-xl bg-zinc-200 text-zinc-950 text-xs font-bold btn-press">Download Backup</button></div>');
+  var code = function () { var u = currentUser(); return u ? String(u.id).slice(0, 8) : ''; };
+  var m = /[?&]ref=([0-9a-f]{8})/i.exec(location.search);
+  if (m) localStorage.setItem('ctfx_ref', m[1].toLowerCase());
+  var MSG = { ok: 'Referral code applied.', old: 'Codes work only for accounts less than 7 days old.', invalid: 'Invalid code.', used: 'A code cannot be applied to this account.' };
+  async function applyRef(c, loud) {
+    if (!sb || !currentUser() || !/^[0-9a-f]{8}$/i.test(c)) { if (loud) toast('Invalid code.', 'error'); return; }
+    var r = await sb.rpc('apply_referral', { code: c });
+    if (r.error) { if (loud) toast('Referral failed: ' + r.error.message, 'error'); return; }
+    if (r.data !== 'login') localStorage.removeItem('ctfx_ref');
+    if (loud || r.data === 'ok') toast(MSG[r.data] || r.data, r.data === 'ok' ? 'success' : 'error');
+  }
+  $('ref-apply').onclick = function () { applyRef($('ref-input').value.trim(), true); };
+  $('ref-share').onclick = function () {
+    var link = location.origin + location.pathname + '?ref=' + code();
+    navigator.clipboard.writeText(link).then(function () { toast('Invite link copied.', 'success'); }, function () { toast(link, 'info'); });
+  };
+  var counted = '';
+  async function tick() {
+    var u = currentUser(); if (!u) return;
+    var days = u.role === 'VIP' && u.vipExpiry ? Math.max(0, Math.ceil((u.vipExpiry - Date.now()) / 86400000)) : null;
+    var text = days === null ? '' : '👑 VIP: ' + days + (days === 1 ? ' day' : ' days') + ' left';
+    $('vip-left-home').textContent = text; $('vip-left-home').classList.toggle('hidden', !text);
+    $('vip-left-pf').textContent = text; $('ref-code').textContent = code();
+    if (days !== null && days > 0 && days <= 3) {
+      var key = 'ctfx_vip_remind_' + u.id, today = new Date().toDateString();
+      if (localStorage.getItem(key) !== today) {
+        localStorage.setItem(key, today);
+        _alertUser('ADMIN', '⏳ VIP ending soon', 'Your VIP ends in ' + days + (days === 1 ? ' day' : ' days') + '. Renew to keep premium signals.');
+      }
+    }
+    if (sb && counted !== u.id) {
+      counted = u.id;
+      var p = localStorage.getItem('ctfx_ref'); if (p) await applyRef(p);
+      var r = await sb.rpc('my_referrals');
+      if (r.data) $('ref-count').textContent = 'Friends joined: ' + r.data.total + ' · Became VIP: ' + r.data.vip;
+    }
+  }
+  setTimeout(tick, 3000); setInterval(tick, 15000);
+  $('backup-btn').onclick = async function () {
+    if (!isAdmin() || !sb) return;
+    toast('Preparing backup…', 'info');
+    var out = { at: new Date().toISOString() };
+    for (var t of ['profiles', 'app_state', 'support_tickets', 'chat_messages']) {
+      out[t] = [];
+      for (var i = 0; ; i += 500) {
+        var r = await sb.from(t).select('*').order('id').range(i, i + 499);
+        if (r.error) return toast('Backup failed (' + t + '): ' + r.error.message, 'error');
+        out[t].push.apply(out[t], r.data);
+        if (r.data.length < 500) break;
+      }
+    }
+    ctfxSaveFile(await toData(new Blob([JSON.stringify(out)], { type: 'application/json' })), 'CTFX-backup-' + out.at.slice(0, 10) + '.json');
+  };
+})();
 </script>
 </body>
 </html>
