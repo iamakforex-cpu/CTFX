@@ -1122,6 +1122,7 @@
   <meta name="apple-mobile-web-app-title" content="CTFX" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
 <style>#signals-list,#view-signals,#view-home,#view-analysis{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}#view-signals input,#view-signals textarea,#view-analysis input,#view-analysis textarea{-webkit-user-select:text;user-select:text}</style>
+  <link rel="preconnect" href="https://s.tradingview.com">
 </head>
 <body class="min-h-screen relative">
 
@@ -2281,7 +2282,7 @@
                 <option value="240">4H</option>
                 <option value="D">1D</option>
               </select>
-              <button type="button" onclick="loadChart(document.getElementById('chart-pair').value)" class="px-2.5 py-1.5 rounded-xl bg-white/10 border border-white/10 text-[11px] font-bold text-zinc-200 btn-press">↻</button>
+              <button type="button" onclick="loadChart(document.getElementById('chart-pair').value, true)" class="px-2.5 py-1.5 rounded-xl bg-white/10 border border-white/10 text-[11px] font-bold text-zinc-200 btn-press">↻</button>
             </div>
           </div>
           <div id="tv-chart-box" class="surface-card rounded-2xl bg-zinc-900 border border-white/10 overflow-hidden h-[520px] relative"></div>
@@ -4922,13 +4923,27 @@
       }).join('') + '<div class="p-2 text-center text-[9px] text-zinc-500">Source: ForexFactory • This week • Times in your local time</div>'
         : note('No matching news this week.');
     }
-    function loadChart(symbol) {
+    function loadChart(symbol, force, retried) {
       const box = document.getElementById('tv-chart-box'); if (!box) return;
       const sym = symbol || 'OANDA:XAUUSD';
       const tf = document.getElementById('chart-tf')?.value || '15';
       const theme = document.documentElement.classList.contains('light') ? 'light' : 'dark';
       const srcUrl = `https://s.tradingview.com/widgetembed/?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(tf)}&hidesidetoolbar=0&symboledit=1&saveimage=0&toolbarbg=${theme==='dark'?'18181b':'f4f4f5'}&theme=${theme}&style=1&timezone=Etc%2FUTC&studies=[]&locale=en`;
-      box.innerHTML = `<iframe src="${srcUrl}" title="Live TradingView Chart" class="w-full h-full border-0" allowtransparency="true" scrolling="no" allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>`;
+      // same chart already open: keep it, so coming back is instant
+      if (!force && box.dataset.src === srcUrl && box.dataset.ok === '1') return;
+      box.dataset.src = srcUrl; box.dataset.ok = '';
+      clearTimeout(box._t);
+      box.innerHTML = '<div class="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 text-center text-xs text-zinc-400"><span>Loading chart…</span><button type="button" class="hidden px-4 py-2 rounded-xl bg-zinc-200 text-zinc-950 font-bold">Retry</button></div>';
+      const wait = box.firstChild, f = document.createElement('iframe');
+      f.title = 'Live TradingView Chart'; f.className = 'relative w-full h-full border-0'; f.allowFullscreen = true; f.scrolling = 'no';
+      f.onload = () => { clearTimeout(box._t); box.dataset.ok = '1'; wait.remove(); };
+      f.src = srcUrl; box.appendChild(f);
+      box._t = setTimeout(() => {
+        if (!retried) return loadChart(sym, true, true);
+        f.remove();
+        wait.firstChild.textContent = 'Chart did not load. Check your internet and tap Retry.';
+        const r = wait.lastChild; r.classList.remove('hidden'); r.onclick = () => loadChart(sym, true);
+      }, 12000);
     }
     const CTFX_MOTIVATION_QUOTES = [
       "Discipline beats prediction every single time. Protect your capital first.",
