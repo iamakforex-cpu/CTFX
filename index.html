@@ -3417,8 +3417,23 @@
           const fresh = (state.signals || []).filter(x => !seen.includes(x.id) && Date.now() - (x.ts || Number((String(x.id).match(/\d{13}/) || [])[0]) || 0) < 15 * 60000);
           try { localStorage.setItem('ctfx_seen_signals', JSON.stringify((state.signals || []).map(x => x.id).concat(seen).slice(0, 300))); } catch (e) {}
           if (fresh.length && me.role !== 'admin' && fresh[0].by !== me.id && hasVIPAccess()) {
-            _alertUser('SIGNAL', `New ${fresh[0].pair} ${fresh[0].dir} Signal`, 'Open VIP Signals for Entry, SL and TP.');
+            _alertUser('SIGNAL', `New ${fresh[0].pair} ${fresh[0].dir} Signal`, (fresh[0].execType === 'CONFIRM' ? 'Wait for confirmation. ' : 'Enter now. ') + 'Open VIP Signals for Entry, SL and TP.');
           }
+        }
+        if (me) {
+          let prev = {};
+          try { prev = JSON.parse(localStorage.getItem('ctfx_sig_state') || '{}'); } catch (e) {}
+          const next = {};
+          (state.signals || []).forEach(s => {
+            const now = { w: s.execType === 'CONFIRM' ? 1 : 0, e: s.editedAt || 0 }, was = prev[s.id];
+            next[s.id] = now;
+            if (!was || me.role === 'admin' || !hasVIPAccess() || /HIT|CLOSED|INACTIVE/.test(s.status)) return;
+            const name = `${s.pair} ${s.dir}`;
+            if (was.w && !now.w) _alertUser('SIGNAL', `✅ Enter Now: ${name}`, 'Confirmation received. Open VIP Signals.');
+            else if (!was.w && now.w) _alertUser('ADMIN', `⏳ Wait for Confirmation: ${name}`, 'Do not enter yet. Wait for the next update.');
+            else if (was.e !== now.e) _alertUser('SIGNAL', `✏️ Signal Updated: ${name}`, 'Levels or note changed. Check before you act.');
+          });
+          try { localStorage.setItem('ctfx_sig_state', JSON.stringify(next)); } catch (e) {}
         }
         if (me) {
           let old = null;
@@ -3437,7 +3452,8 @@
         try { localStorage.setItem('ctfx_seen_bc', stamp); } catch (e) {}
         if (me && me.role !== 'admin' && bc && lastBc !== null && stamp !== lastBc) {
           if (/^SIGNAL ALERT/.test(bc)) {
-            if (/TP\s?\d? ?HIT|HIT TP/i.test(bc)) _alertUser('TP', '🎯 Take Profit Hit!', bc.replace('SIGNAL ALERT: ', ''));
+            if (/CLOSED!$/.test(bc)) _alertUser('ADMIN', '🔒 Signal Closed', bc.replace('SIGNAL ALERT: ', ''));
+            else if (/TP\s?\d? ?HIT|HIT TP/i.test(bc)) _alertUser('TP', '🎯 Take Profit Hit!', bc.replace('SIGNAL ALERT: ', ''));
           } else {
             _alertUser('ADMIN', '📢 CTFX Alert', bc);
           }
@@ -3735,8 +3751,8 @@
       if (fresh.length && !localStorage.getItem('ctfx_chat_mute') && state.notifPrefs?.enabled !== false) {
         const m = fresh[0];
         if (state.notifPrefs?.sound !== false) playNotifSound('CHAT');
-        toast(m.name + ': ' + m.body, 'info');
-        if (window.CTFX) window.CTFX.notify(m.name, m.body);
+        toast(m.name + ': ' + (m.body || '📷 Photo'), 'info');
+        if (window.CTFX) window.CTFX.notify(m.name, m.body || '📷 Photo');
       }
       state.community = data.reverse().map(_chatFromRow);
       state.community.forEach(m => _chatKnown.add(m.id));
@@ -4847,6 +4863,7 @@
                 <button onclick="updateSignalStatus('${esc(s.id)}','TP3 HIT')" class="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200 text-[9px] font-bold btn-press">TP3</button>
                 <button onclick="updateSignalStatus('${esc(s.id)}','SL HIT')" class="px-1.5 py-0.5 rounded bg-white/10 text-zinc-300 text-[9px] font-bold btn-press">SL</button>
                 <button onclick="updateSignalStatus('${esc(s.id)}','CLOSED')" class="px-1.5 py-0.5 rounded bg-zinc-700/50 text-zinc-300 text-[9px] font-bold btn-press">CLOSE</button>
+                <button onclick="editSignal('${esc(s.id)}')" class="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200 text-[9px] font-bold btn-press">✏️ Edit</button>
                 <button onclick="deleteSignalConfirm('${esc(s.id)}')" class="ml-auto px-1.5 py-0.5 rounded bg-zinc-800 border border-white/15/25 text-zinc-300 text-[9px] font-bold btn-press">Delete</button>
               </div>` : ''}
           ` : `<div class="text-[10px] text-zinc-200 bg-white/5 rounded-lg p-2">Upgrade to VIP to unlock Entry, SL, TP1–TP3 & chart.</div>`}
@@ -7879,6 +7896,59 @@
       }
     }
     ctfxSaveFile(await toData(new Blob([JSON.stringify(out)], { type: 'application/json' })), 'CTFX-backup-' + out.at.slice(0, 10) + '.json');
+  };
+})();
+</script>
+<script>
+// edit a posted signal, using the same form as a new one
+(function () {
+  var editId = null, F = ['pair','dir','entry','sl','tp1','tp2','tp3','note','pips'];
+  var $ = function (id) { return document.getElementById(id); };
+  var form = $('sig-inline-composer'), title = form.querySelector('h2'), btn = form.querySelector('button[type=submit]');
+  function mode(id) {
+    editId = id;
+    title.textContent = id ? 'Edit Signal' : 'Post New Signal (Admin)';
+    btn.textContent = id ? 'Save Changes' : 'Publish Signal';
+    $('is-status').style.display = id ? 'none' : '';
+  }
+  function reset() { form.reset(); clearSigImgPick(); mode(null); }
+  var toggle0 = window.toggleSigComposer;
+  window.toggleSigComposer = function (force) {
+    toggle0(force);
+    if (form.classList.contains('hidden') && editId) reset();
+  };
+  window.editSignal = function (id) {
+    var s = state.signals.find(function (x) { return x.id === id; });
+    if (!s) return;
+    navTo('signals'); reset(); mode(id);
+    F.forEach(function (k) { $('is-' + k).value = s[k] === '-' || s[k] === 0 || s[k] == null ? '' : s[k]; });
+    $('is-exec').value = s.execType === 'CONFIRM' ? 'CONFIRM' : 'NOW';
+    toggle0(true); form.scrollIntoView({ block: 'start' });
+  };
+  var publish0 = window.publishSignalInline;
+  window.publishSignalInline = async function (e) {
+    if (!editId) return publish0(e);
+    e.preventDefault();
+    var me = currentUser(), id = editId, s = state.signals.find(function (x) { return x.id === id; });
+    if (!s || !me || (me.role !== 'admin' && !me.canSignal)) return toast('Cannot edit this signal.', 'error');
+    var p = {};
+    F.forEach(function (k) { p[k] = $('is-' + k).value.trim(); });
+    if (!p.pair || !p.entry || !p.sl || !p.tp1) return toast('Pair, Entry, SL & TP1 required.', 'error');
+    p.pair = p.pair.toUpperCase(); p.tp2 = p.tp2 || '-'; p.tp3 = p.tp3 || '-'; p.pips = Number(p.pips) || 0;
+    p.execType = $('is-exec').value;
+    var img = _sigPickedImg || $('is-img-url').value.trim();
+    if (img) p.img = img;
+    p.editedAt = Date.now();
+    if (me.role !== 'admin') {
+      var r = await sb.rpc('mod_edit_signal', { sig_id: id, patch: p });
+      if (r.error) return toast('Edit failed: ' + r.error.message, 'error');
+    }
+    Object.assign(s, p);
+    if (me.role === 'admin') {
+      state.community.push({ id: 'c-' + p.editedAt, name: 'CTFX Auto-Bot', role: 'BOT', text: 'SIGNAL UPDATE: ' + s.pair + ' (' + s.dir + ') was edited. Check VIP Signals.', ts: p.editedAt });
+      saveState();
+    }
+    reset(); toggle0(false); renderSignals(); toast('Signal updated.', 'success');
   };
 })();
 </script>
