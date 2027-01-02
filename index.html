@@ -3296,6 +3296,7 @@
     let actionModalCallback = null;
 
     const SHARED_STATE_KEYS = [
+      'moonFix',
       'signals', 'dailyAnalysis', 'ads', 'vipOffer', 'broadcast', 'broadcastAt',
       'menuLocks', 'vipLocks', 'freeAccess', 'appMeta', 'challenges',
       'customCourses', 'books', 'brokers', 'founder', 'supportContact',
@@ -5850,13 +5851,21 @@
         : `<div class="sm:col-span-2 surface-card rounded-2xl p-6 text-center text-xs text-zinc-400">No active challenges right now.</div>`;
     }
     const FESTIVAL_CALENDAR = [
-      { title: 'Christmas', m: 12, d: 25, note: 'Merry Christmas! Wishing all CTFX traders peace & discipline.' },
-      { title: 'New Year', m: 1, d: 1, note: 'Happy New Year! Trade disciplined.' },
-      { title: 'Makar Sankranti', m: 1, d: 14, note: 'Happy harvest season!' },
-      { title: 'Holi (approx.)', m: 3, d: 25, note: 'Happy Holi! Celebrate safely.' },
-      { title: 'Independence Day', m: 8, d: 15, note: 'Wishing every trader financial discipline and pride.' },
-      { title: 'Diwali (approx.)', m: 11, d: 1, note: 'Happy Diwali!' }
-    ];
+      // [title, icon, dates (moon based ones can move by a day), note, greeting, trading line, colour, calm]
+      ['New Year','🎉',['2027-01-01','2028-01-01'],'A fresh start.','Happy New Year!','New year, same rule: protect your capital first.','#6366f1'],
+      ['Makar Sankranti','🪁',['2027-01-15','2028-01-15'],'Harvest season.','Happy Makar Sankranti!','Fly high like a kite, but keep a firm hand on your risk.','#f59e0b'],
+      ['Ramadan begins (approx.)','🌙',['2027-02-08','2028-01-28'],'Month of fasting and patience.','Ramadan Mubarak!','Patience and self control make a better person and a better trader.','#0f766e'],
+      ['Eid al-Fitr (approx.)','🌙',['2027-03-10','2028-02-27'],'Festival after Ramadan.','Eid Mubarak!','Patience is rewarded. Wait for your setup and trust your plan.','#15803d'],
+      ['Holi (approx.)','🎨',['2027-03-22','2028-03-11'],'Festival of colours.','Happy Holi!','Green and red are part of trading. Stay calm through both.','#db2777'],
+      ['Eid al-Adha (approx.)','🕌',['2027-05-17','2028-05-05'],'Festival of sacrifice.','Eid al-Adha Mubarak!','Give up greed and hurry. Discipline is worth the sacrifice.','#047857'],
+      ['Islamic New Year (approx.)','🌙',['2027-06-07','2028-05-26'],'1 Muharram.','Happy Islamic New Year','A new chapter: review your journal and improve one habit.','#1d4ed8'],
+      ['Ashura (approx.)','🤲',['2027-06-16','2028-06-04'],'10 Muharram, a day of remembrance.','Remembering Ashura','Stand firm on your principles, even when it is hard.','#3f3f46',true],
+      ['Independence Day','🇮🇳',['2027-08-15','2028-08-15'],'15 August.','Happy Independence Day!','Real freedom in trading comes from discipline.','#ea580c'],
+      ['Eid Milad-un-Nabi (approx.)','🕌',['2027-08-15','2028-08-04'],'Birth of Prophet Muhammad.','Eid Milad-un-Nabi Mubarak','Honesty and patience: be truthful with yourself about every trade.','#166534'],
+      ['Diwali (approx.)','🪔',['2027-10-29','2028-10-17'],'Festival of lights.','Happy Diwali!','Let knowledge light your charts, not emotion.','#b45309'],
+      ['Christmas','🎄',['2027-12-25','2028-12-25'],'25 December.','Merry Christmas!','The best gift to your account is a stop loss on every trade.','#b91c1c']
+    ].map(a => ({ title: a[0], icon: a[1], dates: a[2], note: a[3], greet: a[4], line: a[5], color: a[6], calm: !!a[7] }));
+    const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     let _eventsNewsScope = 'us,eu,gb,jp,au,ca';
     function setEventsNewsScope(scope) {
       _eventsNewsScope = scope || 'us,eu,gb,jp,au,ca';
@@ -5872,9 +5881,8 @@
     }
     function renderEvents() {
       const now = new Date(), mid = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-      const comp = FESTIVAL_CALENDAR.map(f => {
-        let dt = new Date(now.getFullYear(), f.m - 1, f.d);
-        if (dt.getTime() < mid) dt = new Date(now.getFullYear() + 1, f.m - 1, f.d);
+      const comp = FESTIVAL_CALENDAR.filter(f => f.dates.some(x => x >= ymd(now))).map(f => {
+        const dt = new Date(f.dates.find(x => x >= ymd(now)) + 'T00:00:00');
         return { ...f, tag: 'FESTIVAL', days: Math.round((dt.getTime() - mid) / 86400000), dateStr: dt.toDateString().slice(4) };
       }).sort((a,b)=>a.days-b.days);
       const next = comp[0];
@@ -7965,6 +7973,93 @@
     }
     reset(); toggle0(false); renderSignals(); toast('Signal updated.', 'success');
   };
+})();
+</script>
+<style>
+  #fest-pop{position:fixed;inset:0;z-index:3000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.75);overflow:hidden}
+  #fest-pop .card{position:relative;width:100%;max-width:340px;max-height:85vh;overflow:auto;border-radius:28px;padding:28px 22px;text-align:center;color:#fff}
+  #fest-pop i{position:absolute;top:-30px;font-style:normal;font-size:20px;animation:fest-fall 4s linear 2 forwards;pointer-events:none}
+  @keyframes fest-fall{to{transform:translateY(110vh) rotate(360deg)}}
+</style>
+<script>
+// festival greeting, once a day on each phone
+(function () {
+  function show() {
+    var today = ymd(new Date()), list = FESTIVAL_CALENDAR.filter(function (f) { return f.dates.indexOf(today) > -1; });
+    var splash = document.getElementById('splash-screen');
+    if (!list.length || document.getElementById('fest-pop') || (splash && splash.offsetParent !== null)) return;
+    try { if (localStorage.getItem('ctfx_fest') === today) return; localStorage.setItem('ctfx_fest', today); } catch (e) {}
+    var f = list[0], el = document.createElement('div');
+    el.id = 'fest-pop';
+    el.innerHTML = '<div class="card" style="background:linear-gradient(160deg,' + f.color + ',#09090b)">' + list.map(function (x) {
+      return '<div style="font-size:56px">' + x.icon + '</div><div style="font-size:24px;font-weight:900;margin:8px 0">' + x.greet + '</div><p style="font-size:14px;line-height:1.5;margin-bottom:16px">“' + x.line + '”</p>';
+    }).join('') + '<p style="font-size:12px;opacity:.8;margin-bottom:14px">With warm wishes, Team CTFX</p><button type="button" style="width:100%;padding:12px;border-radius:999px;background:#fff;color:#000;font-weight:800">Continue</button></div>';
+    if (!f.calm) for (var i = 0; i < 14; i++) el.insertAdjacentHTML('beforeend', '<i style="left:' + (i * 7 + 2) + '%;animation-delay:' + (i % 5) * 0.6 + 's">' + (i % 2 ? '✨' : f.icon) + '</i>');
+    el.querySelector('button').onclick = function () { el.remove(); };
+    document.body.appendChild(el);
+  }
+  setTimeout(show, 3500); setInterval(show, 20000);
+})();
+</script>
+<script>
+// Muslim festivals follow the Islamic calendar by themselves. India is usually 1 day after Saudi; admin can correct each month.
+(function () {
+  var DAYS = { 'Ramadan begins': [9, 1], 'Eid al-Fitr': [10, 1], 'Eid al-Adha': [12, 10], 'Islamic New Year': [1, 1], 'Ashura': [1, 10], 'Eid Milad-un-Nabi': [3, 12] };
+  var fmt;
+  try {
+    fmt = new Intl.DateTimeFormat('en-US-u-ca-islamic-umalqura', { year: 'numeric', month: 'numeric', day: 'numeric' });
+    if (fmt.resolvedOptions().calendar.indexOf('islamic') !== 0) return;
+  } catch (e) { return; } // very old phone: keeps the listed dates
+  function hijri(d) {
+    var o = {};
+    fmt.formatToParts(d).forEach(function (p) { o[p.type] = parseInt(p.value, 10); });
+    return { y: o.year || o.relatedYear, m: o.month, d: o.day };
+  }
+  var cache = {}, stamp = '';
+  function next(name) {
+    var t = new Date(), fix = state.moonFix || {}, s = ymd(t) + JSON.stringify(fix);
+    if (s !== stamp) { stamp = s; cache = {}; }
+    if (cache[name]) return cache[name];
+    var want = DAYS[name];
+    for (var i = 0; i < 400; i++) {
+      var g = new Date(t.getFullYear(), t.getMonth(), t.getDate() + i, 12);
+      for (var off = 0; off <= 2; off++) {
+        var x = hijri(new Date(g.getFullYear(), g.getMonth(), g.getDate() - off, 12)), key = x.y + '-' + x.m;
+        var use = fix[key] === undefined ? 1 : fix[key];
+        if (x.m === want[0] && x.d === want[1] && use === off) return (cache[name] = { date: ymd(g), key: key, off: off });
+      }
+    }
+    return null;
+  }
+  FESTIVAL_CALENDAR.forEach(function (f) {
+    var name = f.title.replace(' (approx.)', ''), listed = f.dates;
+    if (!DAYS[name]) return;
+    Object.defineProperty(f, 'dates', { enumerable: true, get: function () { var n = next(name); return n ? [n.date] : listed; } });
+  });
+  var box = document.createElement('div');
+  box.className = 'surface-card rounded-2xl bg-zinc-900 border border-white/10 p-3.5 space-y-2';
+  document.getElementById('view-admin').appendChild(box);
+  function draw() {
+    var list = Object.keys(DAYS).map(function (n) { return { n: n, x: next(n) }; }).filter(function (a) { return a.x; })
+      .sort(function (a, b) { return a.x.date < b.x.date ? -1 : 1; });
+    var a = list[0]; if (!a) return;
+    var btn = function (step, label) { return '<button type="button" data-step="' + step + '" class="flex-1 py-2 rounded-xl bg-zinc-800 text-xs font-bold text-zinc-200 btn-press">' + label + '</button>'; };
+    var html = '<div class="text-xs font-bold text-white">🌙 Moon date</div><p class="text-[11px] text-zinc-400">Next: <b>' + a.n + '</b> on <b>' +
+      new Date(a.x.date + 'T12:00:00').toDateString() + '</b>. Change it if the moon announcement differs.</p><div class="flex gap-2">' +
+      btn(-1, '◀ 1 day earlier') + btn(1, '1 day later ▶') + '</div>';
+    if (box._h === html) return;
+    box._h = html; box.innerHTML = html;
+    box.querySelectorAll('button').forEach(function (b) {
+      b.onclick = function () {
+        var u = currentUser(); if (!u || u.role !== 'admin') return;
+        var off = a.x.off + Number(b.dataset.step);
+        if (off < 0 || off > 2) return toast('Date cannot move further.', 'error');
+        state.moonFix = Object.assign({}, state.moonFix); state.moonFix[a.x.key] = off;
+        saveState(); draw(); toast('Moon date updated for all users.', 'success');
+      };
+    });
+  }
+  draw(); setInterval(draw, 5000);
 })();
 </script>
 </body>
